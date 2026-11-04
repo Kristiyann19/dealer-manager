@@ -205,6 +205,156 @@ describe('Candidate module HTTP workflows', () => {
     expect(fixture.nativeElement.textContent).not.toContain(en.auction.overLimit);
   });
 
+  it('previews auction terms on the server, cancels stale calculations and saves only valid current inputs', async () => {
+    const fixture = TestBed.createComponent(EstimateFormComponent);
+    fixture.componentRef.setInput('candidate', {
+      ...candidate,
+      acquisitionType: 1,
+      askingPrice: null,
+    });
+    fixture.detectChanges();
+    input(fixture, '#estimate-price', '12000');
+    input(fixture, '#amount-0', '8000');
+    input(fixture, '#auction-calc-targetProfit', '2000');
+    input(fixture, '#auction-calc-feeValue', '500');
+    input(fixture, '#auction-calc-contingency', '200');
+    const save = button(fixture, en.candidate.editor.save);
+    expect(save.disabled).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const stale = http.expectOne('/api/candidates/auction-calculation');
+    input(fixture, '#auction-calc-contingency', '300');
+    expect(stale.cancelled).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const preview = http.expectOne('/api/candidates/auction-calculation');
+    expect(preview.request.body.auctionTerms).toEqual({
+      targetProfit: 2000,
+      feeType: 0,
+      feeValue: 500,
+      minimumFee: 0,
+      contingency: 300,
+    });
+    const result = {
+      financialAnalysis: { estimatedTotalCost: 8800, expectedProfit: 3200, expectedRoi: 36.36 },
+      calculatedFee: 500,
+      recommendedMaxBid: 9200,
+      personalMaxBid: 9500,
+      profitAtPersonalMaxBid: 1700,
+      personalLimitExceedsRecommended: true,
+      scenarioBelowTarget: false,
+    };
+    preview.flush(result);
+    fixture.detectChanges();
+    expect(save.disabled).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain(en.auctionCalculator.limitWarning);
+    expect(fixture.nativeElement.textContent).toContain('€9,200.00');
+    input(fixture, '#auction-calc-feeValue', '-1');
+    expect(save.disabled).toBe(true);
+    expect(fixture.nativeElement.textContent).not.toContain('€9,200.00');
+    submit(fixture);
+    http.expectNone('/api/candidates/estimates');
+    input(fixture, '#auction-calc-feeValue', '500');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    http.expectOne('/api/candidates/auction-calculation').flush(result);
+    fixture.detectChanges();
+    submit(fixture);
+    submit(fixture);
+    const saveRequest = http.expectOne('/api/candidates/estimates');
+    expect(saveRequest.request.body.auctionTerms).toEqual(preview.request.body.auctionTerms);
+    expect(saveRequest.request.body.auctionTerms).not.toHaveProperty('personalMaxBid');
+    saveRequest.flush(estimate);
+  });
+
+  it('copies legacy auction fee rows into fixed terms without double counting', () => {
+    const fixture = TestBed.createComponent(EstimateFormComponent);
+    fixture.componentRef.setInput('candidate', {
+      ...candidate,
+      acquisitionType: 1,
+      askingPrice: null,
+      latestEstimate: {
+        ...estimate,
+        items: [
+          ...estimate.items,
+          { id: 10, category: CostCategory.AuctionFee, description: '', estimatedAmount: 300 },
+          { id: 11, category: CostCategory.AuctionFee, description: '', estimatedAmount: 200 },
+          { id: 12, category: CostCategory.Transport, description: '', estimatedAmount: 700 },
+        ],
+      },
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#auction-calc-feeValue').value).toBe('500');
+    expect(
+      fixture.nativeElement.querySelectorAll('input[formControlName="estimatedAmount"]').length,
+    ).toBe(2);
+    const options = Array.from(
+      fixture.nativeElement.querySelectorAll('#category-1 option') as NodeListOf<HTMLOptionElement>,
+    );
+    expect(options.some((option) => option.textContent === en.cost['9'])).toBe(false);
+    http.expectNone('/api/candidates/auction-calculation'); // Target profit is still missing.
+  });
+
+  it('shows preview failures, supports retry and validates percentage settings', async () => {
+    const fixture = TestBed.createComponent(EstimateFormComponent);
+    fixture.componentRef.setInput('candidate', {
+      ...candidate,
+      acquisitionType: 1,
+      latestEstimate: {
+        ...estimate,
+        auctionTerms: {
+          targetProfit: 1000,
+          feeType: 1,
+          feeValue: 5,
+          minimumFee: 100,
+          contingency: 200,
+          personalMaxBid: 4000,
+        },
+      },
+    });
+    fixture.detectChanges();
+    input(fixture, '#auction-calc-feeValue', '101');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    http.expectNone('/api/candidates/auction-calculation');
+    input(fixture, '#auction-calc-feeValue', '5');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    http
+      .expectOne('/api/candidates/auction-calculation')
+      .flush({}, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect(button(fixture, en.candidate.editor.save).disabled).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain(en.errors.unavailable);
+    button(fixture, en.ui.try_again).click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    http
+      .expectOne('/api/candidates/auction-calculation')
+      .flush({
+        financialAnalysis: estimate.financialAnalysis,
+        calculatedFee: 150,
+        recommendedMaxBid: 5400,
+        personalMaxBid: null,
+        profitAtPersonalMaxBid: null,
+        personalLimitExceedsRecommended: false,
+        scenarioBelowTarget: false,
+      });
+    fixture.detectChanges();
+    expect(button(fixture, en.candidate.editor.save).disabled).toBe(false);
+    const feeType: HTMLSelectElement = fixture.nativeElement.querySelector('#auction-calc-feeType');
+    feeType.selectedIndex = 0;
+    feeType.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#auction-calc-minimumFee')).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const request = http.expectOne('/api/candidates/auction-calculation');
+    expect(request.request.body.auctionTerms.minimumFee).toBe(0);
+    request.flush({
+      financialAnalysis: estimate.financialAnalysis,
+      calculatedFee: 5,
+      recommendedMaxBid: 5795,
+      personalMaxBid: null,
+      profitAtPersonalMaxBid: null,
+      personalLimitExceedsRecommended: false,
+      scenarioBelowTarget: false,
+    });
+  });
+
   it('starts an auction estimate from the latest scenario without treating the bid limit as a purchase', () => {
     const fixture = TestBed.createComponent(EstimateFormComponent);
     fixture.componentRef.setInput('candidate', {

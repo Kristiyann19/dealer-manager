@@ -1,0 +1,87 @@
+<div class="mt-5" aria-live="polite">
+  @if (terms(); as terms) {
+    <p class="form-help mb-3">{{ 'auctionCalculator.snapshot' | translate }}</p>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+      <div>
+        <dt class="field-label">{{ 'auctionCalculator.targetProfit' | translate }}</dt>
+        <dd>{{ terms.targetProfit | localizedCurrency: 'EUR' }}</dd>
+      </div>
+      <div>
+        <dt class="field-label">{{ 'auctionCalculator.feeType' | translate }}</dt>
+        <dd>
+          {{
+            (terms.feeType === 0 ? 'auctionCalculator.fixed' : 'auctionCalculator.percentage')
+              | translate
+          }}:
+          {{
+            terms.feeType === 0
+              ? (terms.feeValue | localizedCurrency: 'EUR')
+              : ('candidate.editor.percent'
+                | translate: { value: (terms.feeValue | localizedNumber: '1.0-2') })
+          }}
+        </dd>
+      </div>
+      <div>
+        <dt class="field-label">{{ 'auctionCalculator.minimumFee' | translate }}</dt>
+        <dd>{{ terms.minimumFee | localizedCurrency: 'EUR' }}</dd>
+      </div>
+      <div>
+        <dt class="field-label">{{ 'auctionCalculator.contingency' | translate }}</dt>
+        <dd>{{ terms.contingency | localizedCurrency: 'EUR' }}</dd>
+      </div>
+    </dl>
+  }
+  <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div>
+      <dt class="field-label">{{ 'auctionCalculator.recommended' | translate }}</dt>
+      <dd class="text-xl font-semibold text-blue-700">
+        {{
+          analysis().recommendedMaxBid === null
+            ? ('auctionCalculator.noFeasibleBid' | translate)
+            : (analysis().recommendedMaxBid | localizedCurrency: 'EUR')
+        }}
+      </dd>
+    </div>
+    <div>
+      <dt class="field-label">
+        {{
+          (terms() ? 'auctionCalculator.savedLimit' : 'auctionCalculator.currentLimit') | translate
+        }}
+      </dt>
+      <dd class="font-semibold">
+        {{
+          analysis().personalMaxBid === null
+            ? ('common.notProvided' | translate)
+            : (analysis().personalMaxBid | localizedCurrency: 'EUR')
+        }}
+      </dd>
+    </div>
+    <div>
+      <dt class="field-label">{{ 'auctionCalculator.profitAtLimit' | translate }}</dt>
+      <dd
+        class="font-semibold"
+        [class.text-red-600]="(analysis().profitAtPersonalMaxBid ?? 0) < 0"
+        [class.text-emerald-700]="(analysis().profitAtPersonalMaxBid ?? 0) > 0"
+      >
+        {{
+          analysis().profitAtPersonalMaxBid === null
+            ? ('common.notProvided' | translate)
+            : (analysis().profitAtPersonalMaxBid | localizedCurrency: 'EUR')
+        }}
+      </dd>
+    </div>
+    <div>
+      <dt class="field-label">{{ 'auctionCalculator.calculatedFee' | translate }}</dt>
+      <dd class="font-semibold">{{ analysis().calculatedFee | localizedCurrency: 'EUR' }}</dd>
+    </div>
+  </dl>
+  @if (analysis().personalLimitExceedsRecommended) {
+    <p class="info-banner mt-4" role="status">{{ 'auctionCalculator.limitWarning' | translate }}</p>
+  }
+  @if (analysis().scenarioBelowTarget) {
+    <p class="info-banner mt-3" role="status">
+      {{ 'auctionCalculator.scenarioWarning' | translate }}
+    </p>
+  }
+  <p class="form-help mt-3">{{ 'auctionCalculator.roundingHelp' | translate }}</p>
+</div>

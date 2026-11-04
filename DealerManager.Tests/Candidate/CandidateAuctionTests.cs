@@ -53,8 +53,8 @@ public class CandidateAuctionTests
         {
             var estimate = await client.PostAsJsonAsync("/api/candidates/estimates", new {
                 candidateId = candidate.Id, expectedSellingPrice = 10000,
-                items = new[] { new { category = CostCategory.Purchase, estimatedAmount = bid },
-                    new { category = CostCategory.AuctionFee, estimatedAmount = 500 } }
+                auctionTerms = new { targetProfit = 0, feeValue = 500 },
+                items = new[] { new { category = CostCategory.Purchase, estimatedAmount = bid } }
             });
             estimate.EnsureSuccessStatusCode();
         }
@@ -115,6 +115,7 @@ public class CandidateAuctionTests
         var candidate = await Create(client);
         (await client.PostAsJsonAsync("/api/candidates/estimates", new {
             candidateId = candidate.Id, expectedSellingPrice = 10000,
+                auctionTerms = new { targetProfit = 0, feeValue = 500 },
             items = new[] { new { category = CostCategory.Purchase, estimatedAmount = 7000 } }
         })).EnsureSuccessStatusCode();
         (await client.PostAsync($"/api/candidates/{candidate.Id}/approve", null)).EnsureSuccessStatusCode();

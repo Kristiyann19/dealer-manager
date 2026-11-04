@@ -105,13 +105,39 @@ export interface CreateEstimateItemRequest {
   description: string;
   estimatedAmount: number;
 }
+export enum AuctionFeeType {
+  Fixed = 0,
+  Percentage = 1,
+}
+export interface AuctionEstimateTermsRequest {
+  targetProfit: number;
+  feeType: AuctionFeeType;
+  feeValue: number;
+  minimumFee: number;
+  contingency: number;
+}
+export interface AuctionEstimateTerms extends AuctionEstimateTermsRequest {
+  personalMaxBid: number | null;
+}
+export interface AuctionEstimateAnalysis {
+  financialAnalysis: { estimatedTotalCost: number; expectedProfit: number; expectedRoi: number };
+  calculatedFee: number;
+  recommendedMaxBid: number | null;
+  personalMaxBid: number | null;
+  profitAtPersonalMaxBid: number | null;
+  personalLimitExceedsRecommended: boolean;
+  scenarioBelowTarget: boolean;
+}
 export interface CreateEstimateRequest {
+  auctionTerms?: AuctionEstimateTermsRequest | null;
   candidateId: number;
   expectedSellingPrice: number;
   notes: string | null;
   items: CreateEstimateItemRequest[];
 }
 export interface CandidateEstimate {
+  auctionTerms?: AuctionEstimateTerms | null;
+  auctionAnalysis?: AuctionEstimateAnalysis | null;
   id: number;
   candidateId: number;
   version: number;

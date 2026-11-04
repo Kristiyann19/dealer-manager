@@ -36,6 +36,10 @@ namespace DealerManager.Controllers
         public Task<CandidateDetailsDto> UpdateAuctionDetails(int id, CandidateAuctionDetailsDto request, CancellationToken cancellationToken)
             => candidateService.UpdateAuctionDetails(id, request, cancellationToken);
 
+        [HttpPost("auction-calculation")]
+        public Task<AuctionEstimateAnalysisDto> PreviewAuctionEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
+            => candidateService.PreviewAuctionEstimate(request, cancellationToken);
+
         [HttpPost("estimates")]
         public async Task<ActionResult<CandidateEstimateDto>> CreateCandidateEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
         {

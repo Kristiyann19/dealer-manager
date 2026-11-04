@@ -27,6 +27,7 @@ public partial class DealerManagerDbContext
         builder.Entity<CandidateAuctionDetails>().HasQueryFilter(a => a.Candidate.DealershipId == CurrentTenantId);
         builder.Entity<CandidatePhoto>().HasQueryFilter(p => p.Candidate.DealershipId == CurrentTenantId);
         builder.Entity<CandidateEstimate>().HasQueryFilter(e => e.Candidate.DealershipId == CurrentTenantId);
+        builder.Entity<CandidateAuctionEstimateTerms>().HasQueryFilter(t => t.CandidateEstimate.Candidate.DealershipId == CurrentTenantId);
         builder.Entity<CandidateEstimateItem>().HasQueryFilter(i => i.CandidateEstimate.Candidate.DealershipId == CurrentTenantId);
         builder.Entity<VehicleCostPlanItem>().HasQueryFilter(p => p.Vehicle.DealershipId == CurrentTenantId);
         builder.Entity<VehicleExpense>().HasQueryFilter(e => e.Vehicle.DealershipId == CurrentTenantId);

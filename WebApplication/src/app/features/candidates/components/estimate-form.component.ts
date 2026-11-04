@@ -17,8 +17,13 @@ import {
 } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { finalize } from 'rxjs';
+import { catchError, finalize, of, startWith, switchMap, timer } from 'rxjs';
+import { money } from './auction-form';
+import { AuctionEstimateSummaryComponent } from './auction-estimate-summary.component';
 import {
+  AuctionFeeType,
+  AuctionEstimateAnalysis,
+  CreateEstimateRequest,
   CandidateAcquisitionType,
   CandidateDetails,
   CandidateEstimate,
@@ -33,6 +38,7 @@ import { apiError } from './candidate-form-utils';
 @Component({
   selector: 'app-estimate-form',
   imports: [
+    AuctionEstimateSummaryComponent,
     TranslatePipe,
     ReactiveFormsModule,
     FieldErrorComponent,
@@ -51,9 +57,19 @@ export class EstimateFormComponent implements OnInit {
   private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly categories = COST_CATEGORIES;
-  protected readonly additionalCategories = COST_CATEGORIES.filter(
-    (category) => category.value !== CostCategory.Purchase,
+  protected readonly isAuction = computed(
+    () => this.candidate().acquisitionType === CandidateAcquisitionType.Auction,
   );
+  protected readonly additionalCategories = computed(() =>
+    COST_CATEGORIES.filter(
+      (category) =>
+        category.value !== CostCategory.Purchase &&
+        (!this.isAuction() || category.value !== CostCategory.AuctionFee),
+    ),
+  );
+  protected readonly preview = signal<AuctionEstimateAnalysis | null>(null);
+  protected readonly calculating = signal(false);
+  protected readonly previewError = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly form = this.fb.group({
@@ -62,6 +78,33 @@ export class EstimateFormComponent implements OnInit {
       Validators.min(0),
     ]),
     items: this.fb.array([this.item()], Validators.minLength(1)),
+    auctionTerms: this.fb.group({
+      targetProfit: this.fb.control<number | null>(null, [
+        Validators.required,
+        Validators.min(0),
+        Validators.max(9999999999999),
+        money,
+      ]),
+      feeType: this.fb.nonNullable.control(AuctionFeeType.Fixed),
+      feeValue: this.fb.nonNullable.control(0, [
+        Validators.required,
+        Validators.min(0),
+        Validators.max(9999999999999),
+        money,
+      ]),
+      minimumFee: this.fb.nonNullable.control(0, [
+        Validators.required,
+        Validators.min(0),
+        Validators.max(9999999999999),
+        money,
+      ]),
+      contingency: this.fb.nonNullable.control(0, [
+        Validators.required,
+        Validators.min(0),
+        Validators.max(9999999999999),
+        money,
+      ]),
+    }),
   });
   protected get items() {
     return this.form.controls.items;
@@ -69,6 +112,7 @@ export class EstimateFormComponent implements OnInit {
   private readonly changes = toSignal(this.form.valueChanges);
   protected readonly totalCost = computed(() => {
     this.changes();
+    if (this.isAuction()) return this.preview()?.financialAnalysis.estimatedTotalCost ?? null;
     const amounts = this.form.getRawValue().items.map((item) => item.estimatedAmount);
     return amounts.some((value) => value === null || !Number.isFinite(value) || value < 0)
       ? null
@@ -76,6 +120,7 @@ export class EstimateFormComponent implements OnInit {
   });
   protected readonly profit = computed(() => {
     this.changes();
+    if (this.isAuction()) return this.preview()?.financialAnalysis.expectedProfit ?? null;
     const price = this.form.controls.expectedSellingPrice.value;
     const cost = this.totalCost();
     return price === null || !Number.isFinite(price) || price < 0 || cost === null
@@ -83,6 +128,7 @@ export class EstimateFormComponent implements OnInit {
       : price - cost;
   });
   protected readonly margin = computed(() => {
+    this.changes();
     const profit = this.profit();
     const price = this.form.controls.expectedSellingPrice.value;
     return profit === null || !price ? null : (profit / price) * 100;
@@ -96,12 +142,65 @@ export class EstimateFormComponent implements OnInit {
     this.items.at(0).patchValue({
       category: CostCategory.Purchase,
       description: this.translate.instant('cost.0'),
-      estimatedAmount: candidate.acquisitionType === CandidateAcquisitionType.Auction
-        ? candidate.latestEstimate?.items.find(item => item.category === CostCategory.Purchase)?.estimatedAmount ?? null
-        : candidate.askingPrice,
+      estimatedAmount:
+        candidate.acquisitionType === CandidateAcquisitionType.Auction
+          ? (candidate.latestEstimate?.items.find((item) => item.category === CostCategory.Purchase)
+              ?.estimatedAmount ?? null)
+          : candidate.askingPrice,
     });
     this.items.at(0).controls.category.disable();
     this.items.at(0).controls.description.disable();
+    if (!this.isAuction()) {
+      this.form.controls.auctionTerms.disable();
+      return;
+    }
+    this.copyLatest();
+    this.setFeeValidators();
+    this.form.controls.auctionTerms.controls.feeType.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.setFeeValidators());
+    this.form.valueChanges
+      .pipe(
+        startWith(null),
+        switchMap(() => {
+          this.preview.set(null);
+          this.previewError.set('');
+          if (this.form.invalid) {
+            this.calculating.set(false);
+            return of(null);
+          }
+          this.calculating.set(true);
+          return timer(300).pipe(
+            switchMap(() => this.api.previewAuctionEstimate(this.request())),
+            catchError((error) => {
+              this.previewError.set(apiError(error));
+              return of(null);
+            }),
+            finalize(() => this.calculating.set(false)),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((result) => this.preview.set(result));
+  }
+  private setFeeValidators() {
+    const fields = this.form.controls.auctionTerms.controls;
+    const percentage = fields.feeType.value === AuctionFeeType.Percentage;
+    fields.feeValue.setValidators([
+      Validators.required,
+      Validators.min(0),
+      Validators.max(percentage ? 100 : 9999999999999),
+      money,
+    ]);
+    fields.feeValue.updateValueAndValidity({ emitEvent: false });
+    if (percentage) fields.minimumFee.enable({ emitEvent: false });
+    else {
+      fields.minimumFee.setValue(0, { emitEvent: false });
+      fields.minimumFee.disable({ emitEvent: false });
+    }
+  }
+  protected retryPreview() {
+    this.form.updateValueAndValidity();
   }
   private item(value?: CreateEstimateItemRequest) {
     return this.fb.group({
@@ -132,30 +231,57 @@ export class EstimateFormComponent implements OnInit {
     // Preserve the negotiated purchase price in this draft when copying other costs.
     while (this.items.length > 1) this.items.removeAt(this.items.length - 1);
     latest.items
-      .filter((item) => item.category !== CostCategory.Purchase)
+      .filter(
+        (item) =>
+          item.category !== CostCategory.Purchase &&
+          (!this.isAuction() || item.category !== CostCategory.AuctionFee),
+      )
       .forEach((item) => this.items.push(this.item(item)));
+    if (this.isAuction()) {
+      const terms = latest.auctionTerms;
+      this.form.controls.auctionTerms.patchValue(
+        terms ?? {
+          feeType: AuctionFeeType.Fixed,
+          feeValue: latest.items
+            .filter((item) => item.category === CostCategory.AuctionFee)
+            .reduce((total, item) => total + item.estimatedAmount, 0),
+          minimumFee: 0,
+          contingency: 0,
+          targetProfit: null,
+        },
+      );
+      this.setFeeValidators();
+    }
     this.form.patchValue({ expectedSellingPrice: latest.expectedSellingPrice });
+  }
+  private request(): CreateEstimateRequest {
+    const value = this.form.getRawValue();
+    return {
+      candidateId: this.candidate().id,
+      expectedSellingPrice: value.expectedSellingPrice!,
+      notes: null,
+      items: value.items.map((item) => ({
+        category: item.category,
+        description: item.description.trim(),
+        estimatedAmount: item.estimatedAmount!,
+      })),
+      ...(this.isAuction()
+        ? {
+            auctionTerms: { ...value.auctionTerms, targetProfit: value.auctionTerms.targetProfit! },
+          }
+        : {}),
+    };
   }
   protected submit() {
     if (this.busy()) return;
     this.form.markAllAsTouched();
-    if (!this.form.valid) {
+    if (!this.form.valid || (this.isAuction() && (this.calculating() || !this.preview()))) {
       return;
     }
-    const value = this.form.getRawValue();
     this.busy.set(true);
     this.error.set('');
     this.api
-      .createEstimate({
-        candidateId: this.candidate().id,
-        expectedSellingPrice: value.expectedSellingPrice!,
-        notes: null,
-        items: value.items.map((item) => ({
-          category: item.category,
-          description: item.description.trim(),
-          estimatedAmount: item.estimatedAmount!,
-        })),
-      })
+      .createEstimate(this.request())
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.busy.set(false)),

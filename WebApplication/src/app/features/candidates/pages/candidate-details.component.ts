@@ -1,3 +1,4 @@
+import { AuctionEstimateSummaryComponent } from '../components/auction-estimate-summary.component';
 import { CandidateAuctionComponent } from '../components/candidate-auction.component';
 import {
   LocalizedDatePipe,
@@ -46,6 +47,7 @@ import { MessageService } from 'primeng/api';
   selector: 'app-candidate-details',
   imports: [
     CandidateAuctionComponent,
+    AuctionEstimateSummaryComponent,
     TranslatePipe,
     RouterLink,
     ReactiveFormsModule,

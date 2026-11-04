@@ -214,6 +214,48 @@ namespace DealerManager.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DealerManager.Domain.Entities.CandidateAuctionEstimateTerms", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CandidateEstimateId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Contingency")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("FeeType")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("FeeValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("MinimumFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal?>("PersonalMaxBid")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("TargetProfit")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CandidateEstimateId")
+                        .IsUnique();
+
+                    b.ToTable("CandidateAuctionEstimateTerms");
+                });
+
             modelBuilder.Entity("DealerManager.Domain.Entities.CandidateEstimate", b =>
                 {
                     b.Property<int>("Id")
@@ -1101,6 +1143,17 @@ namespace DealerManager.Infrastructure.Migrations
                     b.Navigation("Candidate");
                 });
 
+            modelBuilder.Entity("DealerManager.Domain.Entities.CandidateAuctionEstimateTerms", b =>
+                {
+                    b.HasOne("DealerManager.Domain.Entities.CandidateEstimate", "CandidateEstimate")
+                        .WithOne("AuctionTerms")
+                        .HasForeignKey("DealerManager.Domain.Entities.CandidateAuctionEstimateTerms", "CandidateEstimateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CandidateEstimate");
+                });
+
             modelBuilder.Entity("DealerManager.Domain.Entities.CandidateEstimate", b =>
                 {
                     b.HasOne("DealerManager.Domain.Entities.Candidate", "Candidate")
@@ -1391,6 +1444,8 @@ namespace DealerManager.Infrastructure.Migrations
 
             modelBuilder.Entity("DealerManager.Domain.Entities.CandidateEstimate", b =>
                 {
+                    b.Navigation("AuctionTerms");
+
                     b.Navigation("CandidateEstimateItems");
                 });
 

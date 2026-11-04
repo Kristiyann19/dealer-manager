@@ -377,6 +377,14 @@
             }}
           </p>
         }
+        @if (estimate.auctionAnalysis; as analysis) {
+          <div class="mx-6 mb-6">
+            <app-auction-estimate-summary
+              [analysis]="analysis"
+              [terms]="estimate.auctionTerms ?? null"
+            />
+          </div>
+        }
         <dl class="metrics-grid compact-metrics mx-6 mb-6">
           <div class="metric-card">
             <dt>{{ 'ui.expected_sale' | translate }}</dt>
@@ -437,6 +445,22 @@
               </tr>
             </thead>
             <tbody>
+              @if (estimate.auctionAnalysis; as analysis) {
+                <tr>
+                  <td>{{ 'cost.9' | translate }}</td>
+                  <td>{{ 'auctionCalculator.configuredFee' | translate }}</td>
+                  <td class="text-right">
+                    {{ analysis.calculatedFee | localizedCurrency: 'EUR' }}
+                  </td>
+                </tr>
+                <tr>
+                  <td>{{ 'auctionCalculator.contingency' | translate }}</td>
+                  <td>{{ 'auctionCalculator.reserveHelp' | translate }}</td>
+                  <td class="text-right">
+                    {{ estimate.auctionTerms?.contingency | localizedCurrency: 'EUR' }}
+                  </td>
+                </tr>
+              }
               @for (item of estimate.items; track item.id) {
                 <tr>
                   <td>{{ categories[item.category]?.label ?? 'cost.13' | translate }}</td>

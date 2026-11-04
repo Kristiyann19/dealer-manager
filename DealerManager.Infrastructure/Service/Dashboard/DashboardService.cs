@@ -55,19 +55,29 @@ public sealed class DashboardService(DealerManagerDbContext db, TimeProvider clo
         }).OrderByDescending(v => v.DaysInStock).ThenByDescending(v => v.TotalInvested)
             .ThenBy(v => v.Id).Take(5).ToList();
 
-        // Only five rows are materialized; latest estimate sums are computed by SQL.
-        var recent = await activeCandidates.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id)
-            .Take(5).Select(c => new {
-                c.Id, c.Make, c.Model, c.Year, c.Mileage, c.Status, c.CreatedAt,
-                ExpectedSellingPrice = c.CandidateEstimates.OrderByDescending(e => e.Version).ThenByDescending(e => e.Id)
-                    .Select(e => (decimal?)e.ExpectedSellingPrice).FirstOrDefault(),
-                EstimatedTotal = c.CandidateEstimates.OrderByDescending(e => e.Version).ThenByDescending(e => e.Id)
-                    .Select(e => e.CandidateEstimateItems.Sum(i => (decimal?)i.EstimatedAmount) ?? 0m).Select(x => (decimal?)x).FirstOrDefault()
+        // One bounded query: latest estimate per candidate, with its input terms and cost sums.
+        var estimateQuery = db.CandidateEstimates.AsNoTracking();
+        var latestEstimates = estimateQuery.Where(e => !estimateQuery.Any(newer => newer.CandidateId == e.CandidateId
+            && (newer.Version > e.Version || (newer.Version == e.Version && newer.Id > e.Id))));
+        var recent = await (from c in activeCandidates.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Take(5)
+            join e in latestEstimates on c.Id equals e.CandidateId into candidateEstimates
+            from e in candidateEstimates.DefaultIfEmpty()
+            select new {
+                Candidate = c, ExpectedSellingPrice = e == null ? (decimal?)null : e.ExpectedSellingPrice,
+                AuctionTerms = e.AuctionTerms,
+                Total = e.CandidateEstimateItems.Sum(i => (decimal?)i.EstimatedAmount) ?? 0m,
+                Purchase = e.CandidateEstimateItems.Where(i => i.Category == CostCategory.Purchase).Sum(i => (decimal?)i.EstimatedAmount) ?? 0m
             }).ToListAsync(cancellationToken);
-        var candidates = recent.Select(c => {
-            var analysis = c.ExpectedSellingPrice is { } price ? calculator.Calculate(price, [c.EstimatedTotal ?? 0m]) : null;
+        var candidates = recent.Select(row => {
+            var c = row.Candidate;
+            var analysis = row.ExpectedSellingPrice is { } price ? calculator.Calculate(new DealerManager.Domain.Entities.CandidateEstimate {
+                ExpectedSellingPrice = price, AuctionTerms = row.AuctionTerms,
+                CandidateEstimateItems = [new() { Category = CostCategory.Purchase, EstimatedAmount = row.Purchase },
+                    new() { Category = CostCategory.Other, EstimatedAmount = row.Total - row.Purchase }]
+            }) : null;
             return new CandidateListDto { Id = c.Id, Make = c.Make, Model = c.Model, Year = c.Year, Mileage = c.Mileage,
-                Status = c.Status, CreatedAt = c.CreatedAt, ExpectedSellingPrice = c.ExpectedSellingPrice,
+                AcquisitionType = c.AcquisitionType, AskingPrice = c.AskingPrice,
+                Status = c.Status, CreatedAt = c.CreatedAt, ExpectedSellingPrice = row.ExpectedSellingPrice,
                 EstimatedTotalCost = analysis?.EstimatedTotalCost, ExpectedProfit = analysis?.ExpectedProfit, ExpectedRoi = analysis?.ExpectedRoi };
         }).ToList();
 

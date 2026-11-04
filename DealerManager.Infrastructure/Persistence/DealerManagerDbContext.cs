@@ -16,6 +16,7 @@ namespace DealerManager.Infrastructure.Persistence
         #region Candidate
         public DbSet<CandidateAuctionDetails> CandidateAuctionDetails { get; set; }
         public DbSet<Candidate> Candidates { get; set; }
+        public DbSet<CandidateAuctionEstimateTerms> CandidateAuctionEstimateTerms { get; set; }
         public DbSet<CandidateEstimate> CandidateEstimates { get; set; }
         public DbSet<CandidateEstimateItem> CandidateEstimateItems { get; set; }
         public DbSet<CandidatePhoto> CandidatePhotos { get; set; }
@@ -51,6 +52,7 @@ namespace DealerManager.Infrastructure.Persistence
 
             ApplyConfigurations(modelBuilder);
             ConfigureTenancy(modelBuilder);
+            modelBuilder.Entity<CandidateEstimate>().Navigation(e => e.AuctionTerms).AutoInclude();
             modelBuilder.Entity<VehicleListing>().HasIndex(x => x.VehicleId)
                 .IsUnique().HasFilter("\"IsActive\" = TRUE");
             modelBuilder.Entity<VehicleListing>().ToTable(t =>

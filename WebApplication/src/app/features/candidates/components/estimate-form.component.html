@@ -49,7 +49,7 @@
                   }}</label
                   ><select class="form-input" [id]="'category-' + i" formControlName="category">
                     @for (
-                      category of isPurchaseRow(i) ? categories : additionalCategories;
+                      category of isPurchaseRow(i) ? categories : additionalCategories();
                       track category.value
                     ) {
                       <option [ngValue]="category.value">{{ category.label | translate }}</option>
@@ -151,6 +151,124 @@
           {{ 'ui.add_cost_item' | translate }}
         </button>
       </section>
+      @if (isAuction()) {
+        <section class="py-6 border-b border-slate-200" formGroupName="auctionTerms">
+          <h3 class="font-semibold mb-3">{{ 'auctionCalculator.title' | translate }}</h3>
+          <p class="form-help mb-4">{{ 'auctionCalculator.help' | translate }}</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div>
+              <label class="field-label" for="auction-calc-targetProfit">{{
+                'auctionCalculator.targetProfit' | translate
+              }}</label>
+              <input
+                id="auction-calc-targetProfit"
+                class="form-input"
+                type="number"
+                min="0"
+                step="0.01"
+                formControlName="targetProfit"
+                aria-required="true"
+                aria-describedby="auction-calc-targetProfit-error"
+              />
+              <app-field-error
+                id="auction-calc-targetProfit-error"
+                [control]="form.controls.auctionTerms.controls.targetProfit"
+                [message]="'auctionCalculator.validation' | translate"
+              />
+            </div>
+            <div>
+              <label class="field-label" for="auction-calc-feeType">{{
+                'auctionCalculator.feeType' | translate
+              }}</label>
+              <select id="auction-calc-feeType" class="form-input" formControlName="feeType">
+                <option [ngValue]="0">{{ 'auctionCalculator.fixed' | translate }}</option>
+                <option [ngValue]="1">{{ 'auctionCalculator.percentage' | translate }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="auction-calc-feeValue">{{
+                (form.controls.auctionTerms.controls.feeType.value === 1
+                  ? 'auctionCalculator.percent'
+                  : 'auctionCalculator.feeValue'
+                ) | translate
+              }}</label>
+              <input
+                id="auction-calc-feeValue"
+                class="form-input"
+                type="number"
+                min="0"
+                step="0.01"
+                formControlName="feeValue"
+                aria-required="true"
+                aria-describedby="auction-calc-feeValue-error"
+              />
+              <app-field-error
+                id="auction-calc-feeValue-error"
+                [control]="form.controls.auctionTerms.controls.feeValue"
+                [message]="'auctionCalculator.validation' | translate"
+              />
+            </div>
+            @if (form.controls.auctionTerms.controls.feeType.value === 1) {
+              <div>
+                <label class="field-label" for="auction-calc-minimumFee">{{
+                  'auctionCalculator.minimumFee' | translate
+                }}</label>
+                <input
+                  id="auction-calc-minimumFee"
+                  class="form-input"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  formControlName="minimumFee"
+                  aria-required="true"
+                  aria-describedby="auction-calc-minimumFee-error"
+                />
+                <app-field-error
+                  id="auction-calc-minimumFee-error"
+                  [control]="form.controls.auctionTerms.controls.minimumFee"
+                  [message]="'auctionCalculator.validation' | translate"
+                />
+              </div>
+            }
+            <div>
+              <label class="field-label" for="auction-calc-contingency">{{
+                'auctionCalculator.contingency' | translate
+              }}</label>
+              <input
+                id="auction-calc-contingency"
+                class="form-input"
+                type="number"
+                min="0"
+                step="0.01"
+                formControlName="contingency"
+                aria-required="true"
+                aria-describedby="auction-calc-contingency-error"
+              />
+              <app-field-error
+                id="auction-calc-contingency-error"
+                [control]="form.controls.auctionTerms.controls.contingency"
+                [message]="'auctionCalculator.validation' | translate"
+              />
+            </div>
+          </div>
+          @if (calculating()) {
+            <p class="form-help mt-4" role="status">
+              {{ 'auctionCalculator.calculating' | translate }}
+            </p>
+          }
+          @if (previewError()) {
+            <div class="error-banner mt-4" role="alert">
+              <p>{{ previewError() | translate }}</p>
+              <button type="button" class="secondary-button mt-2" (click)="retryPreview()">
+                {{ 'ui.try_again' | translate }}
+              </button>
+            </div>
+          }
+          @if (preview(); as result) {
+            <app-auction-estimate-summary [analysis]="result" />
+          }
+        </section>
+      }
       <dl class="grid grid-cols-1 sm:grid-cols-3 gap-5 py-6 border-b border-slate-200">
         <div>
           <dt class="field-label">{{ 'candidate.editor.total' | translate }}</dt>
@@ -188,7 +306,11 @@
         <button type="button" class="secondary-button" (click)="cancelled.emit(!!error())">
           {{ 'candidate.editor.cancel' | translate }}
         </button>
-        <button type="submit" class="primary-button" [disabled]="busy() || !form.valid">
+        <button
+          type="submit"
+          class="primary-button"
+          [disabled]="busy() || !form.valid || (isAuction() && (calculating() || !preview()))"
+        >
           {{ (busy() ? 'common.saving' : 'candidate.editor.save') | translate }}
         </button>
       </div>

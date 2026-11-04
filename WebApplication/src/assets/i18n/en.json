@@ -953,7 +953,7 @@
     "observedBidHelp": "The latest price you see in the auction, excluding additional fees. This is not the final purchase price.",
     "maxBid": "My bidding limit (EUR)",
     "maxBidHelp": "Manually chosen maximum for the car alone, excluding fees and transport. It is not calculated from the estimate.",
-    "currencyHelp": "All amounts here are in EUR. Add auction fees, transport and other costs as separate estimate items.",
+    "currencyHelp": "All amounts are EUR. Configure the auction fee and contingency in estimate terms; add transport and other costs as separate items.",
     "phaseHelp": "You can prepare estimates and a bidding limit. Auction completion and purchasing auction vehicles will be added in the next step.",
     "overLimit": "The observed bid exceeds your bidding limit.",
     "edit": "Edit auction details",
@@ -969,5 +969,31 @@
       "amount": "Enter an amount from 0 to 9,999,999,999,999 with up to 2 decimal places.",
       "maxAmount": "Enter a positive limit up to 9,999,999,999,999 with up to 2 decimal places."
     }
+  },
+  "auctionCalculator": {
+    "title": "Auction limit and terms",
+    "help": "The fee and contingency are included in estimated costs automatically. Do not add them again as cost items. Use EUR and a consistent tax basis for compared prices.",
+    "targetProfit": "Minimum target profit (EUR) *",
+    "feeType": "Fee type",
+    "feeValue": "Fixed fee (EUR) *",
+    "percent": "Fee (%) *",
+    "fixed": "Fixed amount",
+    "percentage": "Percentage of bid",
+    "minimumFee": "Minimum fee (EUR) *",
+    "contingency": "Contingency reserve (EUR)",
+    "validation": "Enter a non-negative value with up to 2 decimal places. Percentages cannot exceed 100; amounts cannot exceed 9,999,999,999,999.",
+    "calculating": "Calculating maximum bid…",
+    "recommended": "Recommended maximum bid (EUR)",
+    "noFeasibleBid": "Target is unattainable",
+    "currentLimit": "Current personal limit",
+    "savedLimit": "Personal limit when saved",
+    "profitAtLimit": "Profit at personal limit",
+    "calculatedFee": "Fee at the estimated bid",
+    "limitWarning": "Your personal limit exceeds the recommended maximum. Bidding that amount will miss your minimum profit target. You can edit the limit in Auction details.",
+    "scenarioWarning": "The bid in this estimate yields less than your target profit.",
+    "roundingHelp": "The maximum is for the car alone, rounded down to a cent. Percentage fees are rounded up to a cent. Available capital and auction bid increments are not checked.",
+    "snapshot": "Terms and the personal limit were captured for this version. Later changes do not alter it.",
+    "configuredFee": "Calculated from this estimate’s terms",
+    "reserveHelp": "Estimated contingency, not an actual expense"
   }
 }

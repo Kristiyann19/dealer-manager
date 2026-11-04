@@ -12,7 +12,7 @@ function httpUrl(control: AbstractControl) {
     return { url: true };
   }
 }
-function money(control: AbstractControl) {
+export function money(control: AbstractControl) {
   const value = control.value;
   return value === null ||
     (Number.isFinite(value) && Math.abs(value * 100 - Math.round(value * 100)) < 0.00001)

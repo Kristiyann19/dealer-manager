@@ -1,3 +1,4 @@
+#nullable enable
 using DealerManager.Domain.Common;
 
 namespace DealerManager.Domain.Entities;
@@ -6,6 +7,7 @@ namespace DealerManager.Domain.Entities;
 public class CandidateEstimate : Entity
 {
     public int CandidateId { get; set; }
+    public CandidateAuctionEstimateTerms? AuctionTerms { get; set; }
     public int Version { get; set; }
     public decimal ExpectedSellingPrice { get; set; }
     public string? Notes { get; set; }

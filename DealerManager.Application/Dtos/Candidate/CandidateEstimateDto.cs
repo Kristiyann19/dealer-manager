@@ -4,6 +4,8 @@ namespace DealerManager.Application.Dtos.Candidate
     public class CandidateEstimateDto
     {
         public int Id { get; init; }
+        public AuctionEstimateTermsDto? AuctionTerms { get; init; }
+        public AuctionEstimateAnalysisDto? AuctionAnalysis { get; init; }
         public int CandidateId { get; init; }
         public int Version { get; init; }
         public decimal ExpectedSellingPrice { get; init; }

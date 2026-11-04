@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { API_BASE_URL } from '../../../configuration/api.config';
 import { PurchaseCandidateRequest, PurchaseCandidateResult } from '../models/purchase.models';
 import {
+  AuctionEstimateAnalysis,
   CandidateAcquisitionType,
   CandidateAuctionDetails,
   CandidateDetails,
@@ -40,6 +41,9 @@ export class CandidateApiService {
   }
   updateAuctionDetails(id: number, request: CandidateAuctionDetails) {
     return this.http.put<CandidateDetails>(`${this.url}/${id}/auction-details`, request);
+  }
+  previewAuctionEstimate(request: CreateEstimateRequest) {
+    return this.http.post<AuctionEstimateAnalysis>(`${this.url}/auction-calculation`, request);
   }
   createEstimate(request: CreateEstimateRequest) {
     return this.http.post<CandidateEstimate>(`${this.url}/estimates`, request);

@@ -104,9 +104,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         public Task<CandidateEstimateDto> CreateCandidateEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
         {
-            Validate(request);
-            foreach (var item in request.Items)
-                Validate(item);
+            ValidateEstimateRequest(request);
 
             var purchaseItems = request.Items.Where(item => item.Category == CostCategory.Purchase).ToList();
             if (purchaseItems.Count != 1)
@@ -118,7 +116,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
             return unitOfWork.ExecuteInTransaction(async token =>
             {
-                var candidate = await candidates.GetById(request.CandidateId, token, query => query.AsTracking())
+                var candidate = await candidates.GetById(request.CandidateId, token, query => query.AsTracking().Include(c => c.AuctionDetails))
                     ?? throw new CandidateNotFoundException(request.CandidateId);
                 if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
                     throw new CandidateConflictException("Cannot add an estimate to a purchased or rejected candidate.");
@@ -130,6 +128,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
                 var estimate = new CandidateEstimate
                 {
+                    AuctionTerms = GetAuctionTerms(candidate, request),
                     CandidateId = request.CandidateId,
                     Version = highestVersion + 1,
                     ExpectedSellingPrice = request.ExpectedSellingPrice,
@@ -143,6 +142,8 @@ namespace DealerManager.Infrastructure.Service.Candidate
                         EstimatedAmount = item.EstimatedAmount
                     }).ToList()
                 };
+
+                calculator.Calculate(estimate); // Includes fees/reserve; validate before tracking the new graph.
 
                 // Leave inverse navigations unset until AddAsync performs EF relationship fixup.
                 // BaseRepository.Create traverses the new graph before tracking it.
@@ -228,8 +229,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         private CandidateListDto ToListDto(CandidateEntity candidate, CandidateEstimate? latest)
         {
-            var analysis = latest == null ? null : calculator.Calculate(latest.ExpectedSellingPrice,
-                latest.CandidateEstimateItems.Select(item => item.EstimatedAmount));
+            var analysis = latest == null ? null : calculator.Calculate(latest);
             return mapper.Map(candidate, new CandidateListDto
             {
                 ExpectedSellingPrice = latest?.ExpectedSellingPrice, EstimatedTotalCost = analysis?.EstimatedTotalCost,
@@ -254,11 +254,57 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         private CandidateEstimateDto ToEstimateDto(CandidateEstimate estimate)
         {
+            var auction = estimate.AuctionTerms == null ? null : calculator.CalculateAuction(estimate);
             return mapper.Map(estimate, new CandidateEstimateDto
             {
-                FinancialAnalysis = calculator.Calculate(estimate.ExpectedSellingPrice,
-                    estimate.CandidateEstimateItems.Select(item => item.EstimatedAmount))
+                FinancialAnalysis = auction?.FinancialAnalysis ?? calculator.Calculate(estimate),
+                AuctionAnalysis = auction
             });
+        }
+
+        public async Task<AuctionEstimateAnalysisDto> PreviewAuctionEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
+        {
+            ValidateEstimateRequest(request);
+            var candidate = await candidates.GetById(request.CandidateId, cancellationToken, q => q.Include(c => c.AuctionDetails))
+                ?? throw new CandidateNotFoundException(request.CandidateId);
+            if (candidate.AcquisitionType != CandidateAcquisitionType.Auction)
+                throw new ValidationException("The auction calculator is only available for auction candidates.");
+            if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
+                throw new CandidateConflictException("A closed candidate cannot be evaluated.");
+            return calculator.CalculateAuction(new CandidateEstimate
+            {
+                ExpectedSellingPrice = request.ExpectedSellingPrice,
+                AuctionTerms = GetAuctionTerms(candidate, request),
+                CandidateEstimateItems = request.Items.Select(i => new CandidateEstimateItem {
+                    Category = i.Category, EstimatedAmount = i.EstimatedAmount
+                }).ToList()
+            });
+        }
+
+        private CandidateAuctionEstimateTerms? GetAuctionTerms(CandidateEntity candidate, CreateCandidateEstimateRequest request)
+        {
+            if (candidate.AcquisitionType == CandidateAcquisitionType.DirectPurchase)
+            {
+                if (request.AuctionTerms != null) throw new ValidationException("Direct purchases cannot have auction terms.");
+                return null;
+            }
+            if (request.AuctionTerms == null) throw new ValidationException("Auction terms are required for a new auction estimate.");
+            var terms = mapper.Map<CandidateAuctionEstimateTerms>(request.AuctionTerms);
+            // The version captures the current personal limit; clients cannot overwrite it through an estimate.
+            terms.PersonalMaxBid = candidate.AuctionDetails?.MaxBid;
+            return terms;
+        }
+
+        private static void ValidateEstimateRequest(CreateCandidateEstimateRequest request)
+        {
+            Validate(request);
+            foreach (var item in request.Items) Validate(item);
+            if (request.AuctionTerms != null)
+            {
+                Validate(request.AuctionTerms);
+                if (request.Items.Any(i => i.Category == CostCategory.AuctionFee))
+                    throw new ValidationException("Configure the auction fee only in auction terms to avoid counting it twice.");
+            }
         }
 
         public Task<CandidateDetailsDto> UpdateAuctionDetails(int id, CandidateAuctionDetailsDto request, CancellationToken cancellationToken)
