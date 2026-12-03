@@ -3,6 +3,7 @@ using DealerManager.Application.Dtos.Identity;
 using DealerManager.Application.IRepository;
 using DealerManager.Application.IService.Identity;
 using DealerManager.Domain.Entities;
+using DealerManager.Domain.Common;
 using DealerManager.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,8 @@ using System.ComponentModel.DataAnnotations;
 namespace DealerManager.Infrastructure.Service.Identity;
 
 public sealed class AuthenticationService(DealerManagerDbContext db, UserManager<ApplicationUser> users,
-    SignInManager<ApplicationUser> signIn, IUnitOfWork unitOfWork, TimeProvider clock, ICurrentUserContext currentUser) : IAuthenticationService
+    SignInManager<ApplicationUser> signIn, IUnitOfWork unitOfWork, TimeProvider clock, ICurrentUserContext currentUser,
+    IAccountAccessService access) : IAuthenticationService
 {
     public async Task<CurrentUserDto> Register(RegisterRequest request, CancellationToken token)
     {
@@ -29,7 +31,7 @@ public sealed class AuthenticationService(DealerManagerDbContext db, UserManager
                 var createdUser = new ApplicationUser { UserName = email, Email = email, DealershipId = dealership.Id };
                 var created = await users.CreateAsync(createdUser, request.Password);
                 if (!created.Succeeded) throw new AuthRequestException(string.Join(" ", created.Errors.Select(e => e.Description)));
-                var assigned = await users.AddToRoleAsync(createdUser, "Owner");
+                var assigned = await users.AddToRoleAsync(createdUser, ApplicationRoles.Owner);
                 if (!assigned.Succeeded) throw new InvalidOperationException("Could not assign the Owner role.");
                 return createdUser;
             }, token);
@@ -46,7 +48,7 @@ public sealed class AuthenticationService(DealerManagerDbContext db, UserManager
     {
         Validator.ValidateObject(request, new ValidationContext(request), true);
         var user = await users.FindByEmailAsync(request.Email.Trim());
-        if (user == null) return null;
+        if (user == null || !await access.IsActive(user.Id, token)) return null;
         var result = await signIn.PasswordSignInAsync(user, request.Password, isPersistent: false, lockoutOnFailure: true);
         return result.Succeeded ? await Describe(user, token) : null;
     }
@@ -59,7 +61,10 @@ public sealed class AuthenticationService(DealerManagerDbContext db, UserManager
     public Task Logout() => signIn.SignOutAsync();
     private async Task<CurrentUserDto> Describe(ApplicationUser user, CancellationToken token)
     {
-        var dealership = await db.Dealerships.AsNoTracking().SingleAsync(d => d.Id == user.DealershipId, token);
-        return new(user.Id, user.Email!, new(dealership.Id, dealership.Name), await users.GetRolesAsync(user));
+        DealershipDto? dealership = null;
+        if (user.DealershipId is { } dealershipId)
+            dealership = await db.Dealerships.AsNoTracking().Where(d => d.Id == dealershipId)
+                .Select(d => new DealershipDto(d.Id, d.Name)).SingleAsync(token);
+        return new(user.Id, user.Email!, dealership, await users.GetRolesAsync(user));
     }
 }

@@ -1,4 +1,4 @@
-import { authGuard, guestGuard } from './auth-guards/auth.guard';
+import { adminGuard, ownerGuard, guestGuard } from './auth-guards/auth.guard';
 import { Routes } from '@angular/router';
 
 const placeholder = () =>
@@ -23,9 +23,16 @@ export const routes: Routes = [
       import('./features/auth/auth-page.component').then((m) => m.AuthPageComponent),
   },
   {
+    path: 'admin',
+    canActivate: [adminGuard],
+    canActivateChild: [adminGuard],
+    loadComponent: () => import('./core/layout/app-shell/app-shell.component').then(m => m.AppShellComponent),
+    loadChildren: () => import('./features/admin/admin.routes').then(m => m.ADMIN_ROUTES),
+  },
+  {
     path: '',
-    canActivate: [authGuard],
-    canActivateChild: [authGuard],
+    canActivate: [ownerGuard],
+    canActivateChild: [ownerGuard],
     loadComponent: () =>
       import('./core/layout/app-shell/app-shell.component').then(
         (module) => module.AppShellComponent,

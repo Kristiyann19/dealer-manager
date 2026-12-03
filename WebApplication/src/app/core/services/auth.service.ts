@@ -29,11 +29,14 @@ export class AuthService {
   readonly busy = signal(false);
   readonly notice = signal<string | null>(null);
   readonly isAuthenticated = computed(() => this.user() !== null);
+  readonly isAdmin = computed(() => this.user()?.roles.includes('Admin') === true);
+  readonly canAccessDealership = computed(() => this.user()?.roles.includes('Owner') === true && (this.user()?.dealership?.id ?? 0) > 0);
+  readonly homeUrl = computed(() => this.isAdmin() ? '/admin' : this.canAccessDealership() ? '/dashboard' : '/login');
   readonly initials = computed(() => this.user()?.email.slice(0, 2).toUpperCase() ?? '');
   private initialization?: Observable<boolean>;
 
   roleLabel(role: string) {
-    return role === 'Owner' ? 'auth.owner' : role;
+    return role === 'Owner' ? 'auth.owner' : role === 'Admin' ? 'auth.admin' : role;
   }
   bootstrapCsrf() {
     return this.http.get<{ token: string }>(`${this.url}/csrf`);

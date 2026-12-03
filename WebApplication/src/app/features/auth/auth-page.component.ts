@@ -72,7 +72,7 @@ export class AuthPageComponent {
       next: (user) => {
         if (user) {
           this.form.reset();
-          void this.router.navigateByUrl('/dashboard');
+          void this.router.navigateByUrl(this.auth.homeUrl());
         } else this.error.set('auth.errors.generic');
       },
       error: (e: HttpErrorResponse) => {

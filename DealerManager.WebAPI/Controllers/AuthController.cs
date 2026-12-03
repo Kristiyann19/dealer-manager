@@ -3,9 +3,10 @@ using DealerManager.Application.IService.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using DealerManager.WebAPI.Identity;
 namespace DealerManager.Controllers;
 
-[ApiController, Route("api/auth"), Authorize(Policy = "AuthenticatedUser")]
+[ApiController, Route("api/auth"), Authorize(Policy = AuthorizationPolicies.AuthenticatedUser)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuthController(IAuthenticationService authentication, IHostEnvironment environment) : ControllerBase
 {

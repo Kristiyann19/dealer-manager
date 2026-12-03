@@ -9,7 +9,8 @@ public sealed class DealershipClaimsFactory(UserManager<ApplicationUser> users, 
     protected override async Task<ClaimsIdentity> GenerateClaimsAsync(ApplicationUser user)
     {
         var identity = await base.GenerateClaimsAsync(user);
-        identity.AddClaim(new Claim(CurrentUserContext.DealershipClaim, user.DealershipId.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        if (user.DealershipId is > 0)
+            identity.AddClaim(new Claim(CurrentUserContext.DealershipClaim, user.DealershipId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         return identity;
     }
 }

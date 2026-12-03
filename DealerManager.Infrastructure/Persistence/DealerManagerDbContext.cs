@@ -10,6 +10,7 @@ namespace DealerManager.Infrastructure.Persistence
     public partial class DealerManagerDbContext : IdentityDbContext<ApplicationUser, IdentityRole<int>, int>
     {
         public DbSet<Dealership> Dealerships { get; set; }
+        public DbSet<AdminAuditEntry> AdminAuditEntries { get; set; }
         private readonly ICurrentUserContext currentUser;
         private int? CurrentTenantId => currentUser?.IsAuthenticated == true ? currentUser.DealershipId : null;
 

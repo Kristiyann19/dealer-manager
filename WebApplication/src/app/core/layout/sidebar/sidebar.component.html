@@ -1,6 +1,6 @@
 <aside class="flex h-full flex-col bg-white border-r border-slate-200">
   <a
-    routerLink="/dashboard"
+    [routerLink]="auth.homeUrl()"
     (click)="navigate.emit()"
     class="flex items-center gap-3 px-6 py-7"
     [attr.aria-label]="'ui.autocapital_dashboard' | translate"
@@ -17,13 +17,14 @@
     >
   </a>
   <p class="px-7 mt-4 mb-3 text-[10px] uppercase font-semibold tracking-[0.13em] text-slate-400">
-    {{ 'ui.workspace' | translate }}
+    {{ (auth.isAdmin() ? 'admin.title' : 'ui.workspace') | translate }}
   </p>
   <nav class="space-y-1 px-3" [attr.aria-label]="'ui.main_navigation' | translate">
-    @for (link of links; track link.path) {
+    @for (link of links(); track link.path) {
       <a
         [routerLink]="link.path"
         routerLinkActive="nav-active"
+        [routerLinkActiveOptions]="{ exact: link.path === '/admin' }"
         ariaCurrentWhenActive="page"
         (click)="navigate.emit()"
         class="nav-link"
@@ -35,7 +36,7 @@
   </nav>
   <div class="mt-auto px-3 pt-8 pb-4">
     <a
-      routerLink="/settings"
+      [routerLink]="auth.isAdmin() ? '/admin/settings' : '/settings'"
       routerLinkActive="nav-active"
       ariaCurrentWhenActive="page"
       (click)="navigate.emit()"

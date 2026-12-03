@@ -8,5 +8,13 @@ export const authGuard: CanActivateFn = () => {
 };
 export const guestGuard: CanActivateFn = () => {
   const auth = inject(AuthService); const router = inject(Router);
-  return auth.initialize().pipe(map(ready => !ready ? false : auth.isAuthenticated() ? router.parseUrl('/dashboard') : true));
+  return auth.initialize().pipe(map(ready => !ready ? false : auth.isAuthenticated() && auth.homeUrl() !== '/login' ? router.parseUrl(auth.homeUrl()) : true));
+};
+export const adminGuard: CanActivateFn = () => {
+  const auth = inject(AuthService); const router = inject(Router);
+  return auth.initialize().pipe(map(ready => !ready ? false : auth.isAdmin() ? true : router.parseUrl(auth.homeUrl())));
+};
+export const ownerGuard: CanActivateFn = () => {
+  const auth = inject(AuthService); const router = inject(Router);
+  return auth.initialize().pipe(map(ready => !ready ? false : !auth.isAdmin() && auth.canAccessDealership() ? true : router.parseUrl(auth.homeUrl())));
 };

@@ -30,7 +30,7 @@
       </label>
     } @else {
       <span class="hidden md:block truncate text-xs text-slate-500">{{
-        'ui.dealership_workspace' | translate
+        (auth.isAdmin() ? 'admin.title' : 'ui.dealership_workspace') | translate
       }}</span>
     }
   </div>

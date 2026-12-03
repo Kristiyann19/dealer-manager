@@ -17,6 +17,7 @@ namespace DealerManager.WebAPI.ExceptionHandling
                 DealerManager.Application.IService.Identity.TenantAccessException or CandidateNotFoundException or CapitalAccountNotFoundException or VehicleReservationNotFoundException or VehicleNotFoundException => StatusCodes.Status404NotFound,
                 CandidateConflictException or CapitalAccountConflictException or PurchaseCandidateException or VehicleConflictException or DBConcurrencyException or Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException => StatusCodes.Status409Conflict,
                 DealerManager.Application.IService.Identity.AuthRequestException auth => auth.StatusCode,
+                DealerManager.Application.IService.Identity.AdminOperationException admin => admin.StatusCode,
                 VehicleFileException file => file.StatusCode,
                 ValidationException => StatusCodes.Status400BadRequest,
                 _ => 0
@@ -38,6 +39,7 @@ namespace DealerManager.WebAPI.ExceptionHandling
                 Instance = httpContext.Request.Path
             };
             if (exception is PurchaseCandidateException purchase) problem.Extensions["code"] = purchase.Code;
+            if (exception is DealerManager.Application.IService.Identity.AdminOperationException adminError) problem.Extensions["code"] = adminError.Code;
             if (exception is VehicleFileException fileError) problem.Extensions["code"] = fileError.Code;
             if (exception is VehicleConflictException vehicle) problem.Extensions["code"] = vehicle.Code;
             await httpContext.Response.WriteAsJsonAsync(problem, options: null,

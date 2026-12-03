@@ -25,6 +25,7 @@ internal sealed class AuthApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         builder.ConfigureServices(services => {
+            services.AddControllers().AddApplicationPart(typeof(AdminAuthorizationProbeController).Assembly);
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
             services.RemoveAll<IFileStorage>();
             services.AddSingleton<IFileStorage>(Storage);

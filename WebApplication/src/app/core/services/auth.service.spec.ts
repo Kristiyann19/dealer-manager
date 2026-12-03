@@ -9,7 +9,7 @@ import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { SidebarComponent } from '../layout/sidebar/sidebar.component';
 import { AuthService } from './auth.service';
 import { authInterceptor } from '../../interceptors/auth.interceptor';
-import { authGuard, guestGuard } from '../../auth-guards/auth.guard';
+import { adminGuard, ownerGuard, guestGuard } from '../../auth-guards/auth.guard';
 import { AuthPageComponent } from '../../features/auth/auth-page.component';
 import en from '../../../assets/i18n/en.json';
 
@@ -40,7 +40,8 @@ describe('Cookie authentication', () => {
             data: { register: true },
             canActivate: [guestGuard],
           },
-          { path: 'dashboard', component: Page, canActivate: [authGuard] },
+          { path: 'dashboard', component: Page, canActivate: [ownerGuard] },
+          { path: 'admin', component: Page, canActivate: [adminGuard] },
         ]),
       ],
     });
@@ -75,6 +76,17 @@ describe('Cookie authentication', () => {
     expect(auth.isAuthenticated()).toBe(false);
     expect(auth.notice()).toBeNull();
     expect(auth.initialized()).toBe(true);
+  });
+  it('restores an administrator without a dealership and translates the role', () => {
+    auth.initialize().subscribe();
+    csrf();
+    http.expectOne('/api/auth/me').flush({ ...user, dealership: null, roles: ['Admin'] });
+    expect(auth.isAuthenticated()).toBe(true);
+    expect(auth.currentUser()?.dealership).toBeNull();
+    expect(TestBed.inject(TranslateService).instant(auth.roleLabel('Admin'))).toBe('Administrator');
+    const fixture = TestBed.createComponent(SidebarComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Administrator');
   });
   it('can retry a failed bootstrap without falsely initializing', () => {
     auth.initialize().subscribe();
@@ -160,6 +172,31 @@ describe('Cookie authentication', () => {
     expect(auth.currentUser()).toBeNull();
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(errors).toBe(0);
+  });
+  it('prevents an owner from opening the admin area', async () => {
+    initialize();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/admin');
+    expect(TestBed.inject(Router).url).toBe('/dashboard');
+  });
+  it('routes administrators to their panel and displays only admin navigation', async () => {
+    auth.initialize().subscribe(); csrf();
+    http.expectOne('/api/auth/me').flush({ ...user, dealership: null, roles: ['Admin'] });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/login');
+    expect(TestBed.inject(Router).url).toBe('/admin');
+    await harness.navigateByUrl('/dashboard');
+    expect(TestBed.inject(Router).url).toBe('/admin');
+    const fixture = TestBed.createComponent(SidebarComponent); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/admin/users"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/candidates"]')).toBeNull();
+  });
+  it('does not loop when an authenticated account no longer has a role', async () => {
+    auth.initialize().subscribe(); csrf();
+    http.expectOne('/api/auth/me').flush({ ...user, roles: [] });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/admin');
+    expect(TestBed.inject(Router).url).toBe('/login');
   });
   it('keeps session for 403 and CSRF 400 without retrying a mutation', () => {
     initialize();

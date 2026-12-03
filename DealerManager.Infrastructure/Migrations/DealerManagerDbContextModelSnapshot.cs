@@ -22,6 +22,50 @@ namespace DealerManager.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("DealerManager.Domain.Entities.AdminAuditEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Action")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ActorEmail")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("TargetId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TargetLabel")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.ToTable("AdminAuditEntries");
+                });
+
             modelBuilder.Entity("DealerManager.Domain.Entities.ApplicationUser", b =>
                 {
                     b.Property<int>("Id")
@@ -37,7 +81,7 @@ namespace DealerManager.Infrastructure.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("text");
 
-                    b.Property<int>("DealershipId")
+                    b.Property<int?>("DealershipId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Email")
@@ -45,6 +89,10 @@ namespace DealerManager.Infrastructure.Migrations
                         .HasColumnType("character varying(256)");
 
                     b.Property<bool>("EmailConfirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsActive")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("LockoutEnabled")
@@ -386,6 +434,10 @@ namespace DealerManager.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsActive")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -400,6 +452,7 @@ namespace DealerManager.Infrastructure.Migrations
                         {
                             Id = -1,
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            IsActive = true,
                             Name = "Legacy — unassigned"
                         });
                 });
@@ -1006,6 +1059,13 @@ namespace DealerManager.Infrastructure.Migrations
                             ConcurrencyStamp = "owner-v1",
                             Name = "Owner",
                             NormalizedName = "OWNER"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            ConcurrencyStamp = "admin-v1",
+                            Name = "Admin",
+                            NormalizedName = "ADMIN"
                         });
                 });
 
@@ -1112,13 +1172,20 @@ namespace DealerManager.Infrastructure.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("DealerManager.Domain.Entities.AdminAuditEntry", b =>
+                {
+                    b.HasOne("DealerManager.Domain.Entities.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DealerManager.Domain.Entities.ApplicationUser", b =>
                 {
                     b.HasOne("DealerManager.Domain.Entities.Dealership", "Dealership")
                         .WithMany("Users")
-                        .HasForeignKey("DealershipId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .HasForeignKey("DealershipId");
 
                     b.Navigation("Dealership");
                 });

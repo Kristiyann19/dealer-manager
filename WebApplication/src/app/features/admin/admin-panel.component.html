@@ -1,0 +1,349 @@
+<p-toast position="top-right"
+  ><ng-template #message let-message
+    ><span role="status">{{ message.detail | translate }}</span></ng-template
+  ></p-toast
+>
+<div class="space-y-6" [attr.aria-busy]="loading() || busy()">
+  <header>
+    <p class="text-xs font-semibold uppercase tracking-wider text-blue-600">
+      {{ 'admin.title' | translate }}
+    </p>
+    <h1 class="mt-2 text-2xl font-semibold">{{ titleKey() | translate }}</h1>
+    <p class="mt-2 text-sm text-slate-500">{{ 'admin.subtitle' | translate }}</p>
+  </header>
+  @if (section() === 'details') {
+    <a class="secondary-button" routerLink="/admin/dealerships">{{
+      'admin.backToDealerships' | translate
+    }}</a>
+  }
+  @if (section() !== 'overview') {
+    <section class="panel p-5 flex flex-wrap items-end gap-4">
+      <label class="block flex-1 min-w-48 max-w-xl">
+        <span class="field-label">{{ 'admin.search' | translate }}</span>
+        <input
+          type="search"
+          class="form-input w-full"
+          [formControl]="search"
+          maxlength="200"
+          [readOnly]="busy()"
+        />
+      </label>
+      @if (section() !== 'audit') {
+        <label class="block w-full sm:w-52"
+          ><span class="field-label">{{ 'admin.access' | translate }}</span>
+          <select class="form-input" [formControl]="activeFilter">
+            <option [ngValue]="null">{{ 'admin.all' | translate }}</option>
+            <option [ngValue]="true">{{ 'admin.active' | translate }}</option>
+            <option [ngValue]="false">{{ 'admin.suspended' | translate }}</option>
+          </select>
+        </label>
+      }
+    </section>
+  }
+  @if (loading()) {
+    <div class="panel p-8 text-slate-500" role="status">{{ 'admin.loading' | translate }}</div>
+  }
+  @if (error()) {
+    <div class="error-banner" role="alert">
+      <p>{{ error() | translate }}</p>
+      <button class="secondary-button mt-3" (click)="refresh()">
+        {{ 'admin.retry' | translate }}
+      </button>
+    </div>
+  }
+  @if (data(); as state) {
+    @if (state.overview; as overview) {
+      <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <a routerLink="/admin/dealerships" class="panel p-5 hover:border-blue-400"
+          ><span class="text-sm text-slate-500">{{ 'admin.dealerships' | translate }}</span
+          ><strong class="block text-3xl mt-3">{{
+            overview.dealerships | localizedNumber
+          }}</strong></a
+        >
+        <a
+          routerLink="/admin/dealerships"
+          [queryParams]="{ active: true }"
+          class="panel p-5 hover:border-blue-400"
+          ><span class="text-sm text-slate-500">{{ 'admin.activeDealerships' | translate }}</span
+          ><strong class="block text-3xl mt-3 text-emerald-600">{{
+            overview.activeDealerships | localizedNumber
+          }}</strong></a
+        >
+        <a
+          routerLink="/admin/dealerships"
+          [queryParams]="{ active: false }"
+          class="panel p-5 hover:border-blue-400"
+          ><span class="text-sm text-slate-500">{{ 'admin.suspendedDealerships' | translate }}</span
+          ><strong class="block text-3xl mt-3 text-red-600">{{
+            overview.suspendedDealerships | localizedNumber
+          }}</strong></a
+        >
+        <a routerLink="/admin/users" class="panel p-5 hover:border-blue-400"
+          ><span class="text-sm text-slate-500">{{ 'admin.users' | translate }}</span
+          ><strong class="block text-3xl mt-3">{{ overview.users | localizedNumber }}</strong></a
+        >
+        <div class="panel p-5">
+          <span class="text-sm text-slate-500">{{ 'admin.administrators' | translate }}</span
+          ><strong class="block text-3xl mt-3">{{ overview.admins | localizedNumber }}</strong>
+        </div>
+      </div>
+    }
+    @if (state.details; as details) {
+      <section class="panel p-6 flex flex-wrap items-center justify-between gap-5">
+        <div>
+          <h2 class="text-xl font-semibold">{{ details.dealership.name }}</h2>
+          <p class="text-sm text-slate-500 mt-2">
+            {{ 'admin.createdAt' | translate }}:
+            {{ details.dealership.createdAt | localizedDate }} ·
+            {{ 'admin.userCount' | translate }}:
+            {{ details.dealership.userCount | localizedNumber }}
+          </p>
+          <p
+            class="mt-2 font-medium"
+            [class.text-emerald-600]="details.dealership.isActive"
+            [class.text-red-600]="!details.dealership.isActive"
+          >
+            {{ (details.dealership.isActive ? 'admin.active' : 'admin.suspended') | translate }}
+          </p>
+        </div>
+        <button
+          class="secondary-button"
+          [disabled]="busy()"
+          (click)="changeDealership(details.dealership)"
+        >
+          {{ (details.dealership.isActive ? 'admin.suspend' : 'admin.activate') | translate }}
+        </button>
+      </section>
+    }
+    @if (section() === 'dealerships') {
+      <section class="panel overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="data-table w-full">
+            <thead>
+              <tr>
+                <th>{{ 'admin.dealership' | translate }}</th>
+                <th>{{ 'admin.access' | translate }}</th>
+                <th>{{ 'admin.userCount' | translate }}</th>
+                <th>{{ 'admin.createdAt' | translate }}</th>
+                <th class="min-w-60">{{ 'admin.actions' | translate }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of state.dealerships.items; track item.id) {
+                <tr>
+                  <td class="font-semibold">{{ item.name }}</td>
+                  <td>
+                    <span
+                      [class.text-emerald-600]="item.isActive"
+                      [class.text-red-600]="!item.isActive"
+                      >{{ (item.isActive ? 'admin.active' : 'admin.suspended') | translate }}</span
+                    >
+                  </td>
+                  <td>{{ item.userCount | localizedNumber }}</td>
+                  <td class="whitespace-nowrap">{{ item.createdAt | localizedDate }}</td>
+                  <td>
+                    <div class="flex gap-2 whitespace-nowrap">
+                      <a class="secondary-button" [routerLink]="['/admin/dealerships', item.id]">{{
+                        'admin.view' | translate
+                      }}</a
+                      ><button
+                        class="secondary-button"
+                        [disabled]="busy()"
+                        (click)="changeDealership(item)"
+                      >
+                        {{ (item.isActive ? 'admin.suspend' : 'admin.activate') | translate }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="5" class="text-center py-10">{{ 'admin.empty' | translate }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+    @if (section() === 'users' || section() === 'details') {
+      <section class="panel overflow-hidden">
+        <div class="p-5 border-b border-slate-200">
+          <h2 class="font-semibold">{{ 'admin.users' | translate }}</h2>
+          <p class="mt-1 text-xs text-slate-500">{{ 'admin.userAccessHelp' | translate }}</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table w-full">
+            <thead>
+              <tr>
+                <th>{{ 'admin.email' | translate }}</th>
+                <th>{{ 'admin.role' | translate }}</th>
+                <th>{{ 'admin.dealership' | translate }}</th>
+                <th>{{ 'admin.access' | translate }}</th>
+                <th class="min-w-40">{{ 'admin.actions' | translate }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of state.details?.users?.items ?? state.users.items; track item.id) {
+                <tr>
+                  <td>{{ item.email }}</td>
+                  <td>
+                    @for (role of item.roles; track role) {
+                      <span class="block">{{ auth.roleLabel(role) | translate }}</span>
+                    }
+                  </td>
+                  <td>
+                    @if (item.dealershipId) {
+                      <a
+                        class="text-blue-600"
+                        [routerLink]="['/admin/dealerships', item.dealershipId]"
+                        >{{ item.dealershipName }}</a
+                      >
+                    } @else {
+                      {{ 'admin.systemAccount' | translate }}
+                    }
+                  </td>
+                  <td>
+                    <span
+                      [class.text-red-600]="!item.isActive || item.dealershipIsActive === false"
+                      >{{
+                        (!item.isActive
+                          ? 'admin.suspended'
+                          : item.dealershipIsActive === false
+                            ? 'admin.blockedByDealership'
+                            : 'admin.active'
+                        ) | translate
+                      }}</span
+                    >
+                  </td>
+                  <td>
+                    @if (item.canManage) {
+                      <button
+                        class="secondary-button whitespace-nowrap"
+                        [disabled]="busy()"
+                        (click)="changeUser(item)"
+                      >
+                        {{ (item.isActive ? 'admin.suspend' : 'admin.activate') | translate }}
+                      </button>
+                    } @else {
+                      <span class="text-xs text-slate-500">{{
+                        'admin.protectedAccount' | translate
+                      }}</span>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="5" class="text-center py-10">{{ 'admin.empty' | translate }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+    @if (section() === 'audit' || section() === 'overview') {
+      <section class="panel overflow-hidden">
+        <div class="p-5 flex flex-wrap justify-between gap-3 border-b border-slate-200">
+          <h2 class="font-semibold">
+            {{ (section() === 'overview' ? 'admin.recentActions' : 'admin.audit') | translate }}
+          </h2>
+          @if (section() === 'overview') {
+            <a routerLink="/admin/audit" class="text-sm text-blue-600">{{
+              'admin.viewAll' | translate
+            }}</a>
+          }
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table w-full">
+            <thead>
+              <tr>
+                <th>{{ 'admin.date' | translate }}</th>
+                <th>{{ 'admin.administrator' | translate }}</th>
+                <th>{{ 'admin.action' | translate }}</th>
+                <th>{{ 'admin.target' | translate }}</th>
+                <th>{{ 'admin.reason' | translate }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of state.audit.items; track item.id) {
+                <tr>
+                  <td class="whitespace-nowrap">{{ item.createdAt | localizedDate: 'short' }}</td>
+                  <td>{{ item.actorEmail }}</td>
+                  <td>{{ 'admin.auditActions.' + item.action | translate }}</td>
+                  <td>{{ item.targetLabel }}</td>
+                  <td class="min-w-48 max-w-md whitespace-normal break-words">{{ item.reason }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="5" class="text-center py-10">{{ 'admin.noActions' | translate }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+    @if (section() !== 'overview') {
+      <app-pagination
+        [offset]="offset()"
+        [pageSize]="limit"
+        [total]="total()"
+        (pageChange)="page($event)"
+        >{{
+          'admin.range'
+            | translate: { start: total() ? offset() + 1 : 0, end: end(), total: total() }
+        }}</app-pagination
+      >
+    }
+  }
+</div>
+<p-dialog
+  [header]="(target()?.isActive ? 'admin.suspend' : 'admin.activate') | translate"
+  [visible]="target() !== null"
+  (visibleChange)="close()"
+  [modal]="true"
+  [draggable]="false"
+  [closable]="!busy()"
+  [closeOnEscape]="!busy()"
+  [style]="{ width: '480px', maxWidth: '94vw' }"
+  [closeAriaLabel]="'ui.close_dialog' | translate"
+>
+  @if (target(); as selected) {
+    <form [formGroup]="form" (ngSubmit)="save()" class="space-y-5">
+      <p class="font-semibold break-words">{{ selected.label }}</p>
+      <p class="text-sm text-slate-500">
+        {{
+          (selected.kind === 'dealerships'
+            ? 'admin.dealershipAccessWarning'
+            : 'admin.userAccessWarning'
+          ) | translate
+        }}
+      </p>
+      <label class="block"
+        ><span class="field-label">{{ 'admin.reason' | translate }}</span
+        ><textarea
+          rows="3"
+          class="form-input w-full"
+          formControlName="reason"
+          maxlength="500"
+          [readOnly]="busy()"
+          [attr.aria-invalid]="form.controls.reason.touched && form.controls.reason.invalid"
+        ></textarea>
+      </label>
+      @if (form.controls.reason.touched && form.controls.reason.invalid) {
+        <p class="text-sm text-red-600" role="alert">{{ 'admin.reasonRequired' | translate }}</p>
+      }
+      @if (saveError()) {
+        <p class="error-banner" role="alert">{{ saveError() | translate }}</p>
+      }
+      <div class="flex justify-end gap-3">
+        <button type="button" class="secondary-button" [disabled]="busy()" (click)="close()">
+          {{ 'admin.cancel' | translate }}</button
+        ><button type="submit" class="primary-button" [disabled]="busy() || form.invalid">
+          {{ (busy() ? 'admin.saving' : 'admin.confirm') | translate }}
+        </button>
+      </div>
+    </form>
+  }
+</p-dialog>

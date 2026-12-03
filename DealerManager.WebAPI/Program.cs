@@ -22,6 +22,17 @@ builder.Services.AddExceptionHandler<CandidateExceptionHandler>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+if (args.Contains("--create-admin", StringComparer.Ordinal))
+{
+    await using (var scope = app.Services.CreateAsyncScope())
+    {
+        var provisioner = scope.ServiceProvider.GetRequiredService<DealerManager.Infrastructure.Service.Identity.AdminAccountProvisioner>();
+        var created = await provisioner.Create(builder.Configuration["AdminBootstrap:Email"], builder.Configuration["AdminBootstrap:Password"]);
+        app.Logger.LogInformation(created ? "Administrator account created." : "Administrator account already exists; no changes made.");
+    }
+    await app.DisposeAsync();
+    return;
+}
 app.UseExceptionHandler();
 
 // Configure the HTTP request pipeline.

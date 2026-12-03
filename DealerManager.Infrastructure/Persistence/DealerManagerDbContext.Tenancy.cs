@@ -11,8 +11,19 @@ public partial class DealerManagerDbContext
     private void ConfigureTenancy(ModelBuilder builder)
     {
         builder.Entity<Dealership>().Property(d => d.Name).IsRequired().HasMaxLength(200);
+        builder.Entity<Dealership>().Property(d => d.IsActive).IsConcurrencyToken();
+        builder.Entity<ApplicationUser>().Property(u => u.IsActive).IsConcurrencyToken();
+        builder.Entity<AdminAuditEntry>(audit => {
+            audit.Property(e => e.ActorEmail).IsRequired().HasMaxLength(256);
+            audit.Property(e => e.TargetLabel).IsRequired().HasMaxLength(256);
+            audit.Property(e => e.Reason).IsRequired().HasMaxLength(500);
+            audit.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.ActorUserId).OnDelete(DeleteBehavior.Restrict);
+            audit.HasIndex(e => e.CreatedAt);
+        });
         builder.Entity<Dealership>().HasData(new Dealership { Id = -1, Name = "Legacy — unassigned", CreatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero) });
-        builder.Entity<IdentityRole<int>>().HasData(new IdentityRole<int> { Id = 1, Name = "Owner", NormalizedName = "OWNER", ConcurrencyStamp = "owner-v1" });
+        builder.Entity<IdentityRole<int>>().HasData(
+            new IdentityRole<int> { Id = 1, Name = ApplicationRoles.Owner, NormalizedName = "OWNER", ConcurrencyStamp = "owner-v1" },
+            new IdentityRole<int> { Id = 2, Name = ApplicationRoles.Admin, NormalizedName = "ADMIN", ConcurrencyStamp = "admin-v1" });
         builder.Entity<ApplicationUser>().HasOne(u => u.Dealership).WithMany(d => d.Users).HasForeignKey(u => u.DealershipId);
         builder.Entity<ApplicationUser>().HasIndex(u => u.NormalizedEmail).IsUnique();
 
@@ -67,7 +78,7 @@ public partial class DealerManagerDbContext
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private static bool IsBusiness(Type type) => typeof(Entity).IsAssignableFrom(type) && type != typeof(Dealership);
+    private static bool IsBusiness(Type type) => typeof(Entity).IsAssignableFrom(type) && type != typeof(Dealership) && type != typeof(AdminAuditEntry);
     private static readonly MethodInfo VisibleMethod = typeof(DealerManagerDbContext).GetMethod(nameof(IsVisibleEntity), BindingFlags.Instance | BindingFlags.NonPublic)!;
     private Task<bool> IsVisibleEntity<T>(int id, CancellationToken token) where T : Entity
         => Set<T>().AsNoTracking().AnyAsync(e => e.Id == id, token);
