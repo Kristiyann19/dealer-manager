@@ -1,4 +1,5 @@
 import { AuctionEstimateSummaryComponent } from '../components/auction-estimate-summary.component';
+import { CANDIDATE_AUCTIONS_ENABLED } from '../../../configuration/features.config';
 import { CandidateAuctionComponent } from '../components/candidate-auction.component';
 import {
   LocalizedDatePipe,
@@ -66,6 +67,7 @@ import { MessageService } from 'primeng/api';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CandidateDetailsComponent {
+  protected readonly auctionsEnabled = inject(CANDIDATE_AUCTIONS_ENABLED);
   private readonly messages = inject(MessageService);
   private readonly api = inject(CandidateApiService);
   private readonly router = inject(Router);
@@ -108,6 +110,9 @@ export class CandidateDetailsComponent {
     const status = this.candidate()?.status;
     return status === CandidateStatus.UnderReview || status === CandidateStatus.Approved;
   });
+  protected readonly canEditEstimate = computed(
+    () => this.canEvaluate() && (this.auctionsEnabled || this.candidate()?.acquisitionType !== 1),
+  );
 
   constructor() {
     this.route.paramMap
@@ -151,6 +156,7 @@ export class CandidateDetailsComponent {
     this.reload.next();
   }
   protected openEstimate() {
+    if (!this.canEditEstimate()) return;
     this.decision.set(null);
     this.actionError.set('');
     this.notice.set('');

@@ -1,4 +1,5 @@
 import { AuctionFieldsComponent } from '../components/auction-fields.component';
+import { CANDIDATE_AUCTIONS_ENABLED } from '../../../configuration/features.config';
 import { createAuctionForm, auctionRequest } from '../components/auction-form';
 import { CandidateAcquisitionType } from '../models/candidate.models';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -24,6 +25,7 @@ import { apiError, integer, optionalText, requiredText } from '../components/can
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CandidateCreateComponent {
+  protected readonly auctionsEnabled = inject(CANDIDATE_AUCTIONS_ENABLED);
   private readonly fb = inject(FormBuilder);
   private readonly api = inject(CandidateApiService);
   private readonly router = inject(Router);

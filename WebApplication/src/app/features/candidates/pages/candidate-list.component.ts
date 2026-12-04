@@ -1,4 +1,5 @@
 import { PaginationComponent } from '../../../shared/components/pagination.component';
+import { CANDIDATE_AUCTIONS_ENABLED } from '../../../configuration/features.config';
 import {
   LocalizedNumberPipe,
   LocalizedCurrencyPipe,
@@ -43,6 +44,7 @@ type ListState =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CandidateListComponent {
+  protected readonly auctionsEnabled = inject(CANDIDATE_AUCTIONS_ENABLED);
   private readonly api = inject(CandidateApiService);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly search = new FormControl('', { nonNullable: true });

@@ -22,9 +22,11 @@
       <div>
         <h1>{{ candidate.make }} {{ candidate.model }}</h1>
         <div class="flex flex-wrap items-center gap-3 mt-3">
-          <span class="text-sm text-slate-600">{{
-            'auction.types.' + (candidate.acquisitionType ?? 0) | translate
-          }}</span>
+          @if (auctionsEnabled) {
+            <span class="text-sm text-slate-600">{{
+              'auction.types.' + (candidate.acquisitionType ?? 0) | translate
+            }}</span>
+          }
           <app-candidate-status [status]="candidate.status" /><span
             class="text-sm text-slate-600"
             >{{
@@ -90,7 +92,9 @@
         }
       </div>
     }
-    @if (candidate.status === statuses.UnderReview && !candidate.latestEstimate) {
+    @if (
+      canEditEstimate() && candidate.status === statuses.UnderReview && !candidate.latestEstimate
+    ) {
       <p class="info-banner">
         {{ 'ui.add_at_least_one_estimate_before_approving_this_candidate' | translate }}
       </p>
@@ -174,7 +178,7 @@
         </div>
       </p-dialog>
     }
-    @if (candidate.acquisitionType === 1) {
+    @if (auctionsEnabled && candidate.acquisitionType === 1) {
       <app-candidate-auction [candidate]="candidate" (saved)="auctionSaved()" />
     }
     <section class="financial-summary" [attr.aria-label]="'ui.current_expectation' | translate">
@@ -189,32 +193,44 @@
             }}
           </dd>
         </div>
-        <div class="metric-card">
-          <dt>
-            {{
-              (candidate.acquisitionType === 1 ? 'auction.scenarioBid' : 'candidate.askingPrice')
-                | translate
-            }}
-          </dt>
-          @let purchasePrice =
-            candidate.acquisitionType === 1 ? scenarioBid() : candidate.askingPrice;
-          <dd [class.metric-pending]="purchasePrice === null">
-            {{
-              purchasePrice === null
-                ? ('common.notProvided' | translate)
-                : (purchasePrice | localizedCurrency: 'EUR' : 'symbol' : '1.2-2')
-            }}
-            <span class="mt-2 block text-sm font-normal text-slate-500">
-              {{ 'ui.estimated_total_cost' | translate }}:
+        @if (!auctionsEnabled && candidate.acquisitionType === 1) {
+          <div class="metric-card">
+            <dt>{{ 'ui.estimated_total_cost' | translate }}</dt>
+            <dd [class.metric-pending]="candidate.estimatedTotalCost === null">
               {{
                 candidate.estimatedTotalCost === null
                   ? ('common.notProvided' | translate)
                   : (candidate.estimatedTotalCost | localizedCurrency: 'EUR' : 'symbol' : '1.2-2')
               }}
-            </span>
-          </dd>
-        </div>
-
+            </dd>
+          </div>
+        } @else {
+          <div class="metric-card">
+            <dt>
+              {{
+                (candidate.acquisitionType === 1 ? 'auction.scenarioBid' : 'candidate.askingPrice')
+                  | translate
+              }}
+            </dt>
+            @let purchasePrice =
+              candidate.acquisitionType === 1 ? scenarioBid() : candidate.askingPrice;
+            <dd [class.metric-pending]="purchasePrice === null">
+              {{
+                purchasePrice === null
+                  ? ('common.notProvided' | translate)
+                  : (purchasePrice | localizedCurrency: 'EUR' : 'symbol' : '1.2-2')
+              }}
+              <span class="mt-2 block text-sm font-normal text-slate-500">
+                {{ 'ui.estimated_total_cost' | translate }}:
+                {{
+                  candidate.estimatedTotalCost === null
+                    ? ('common.notProvided' | translate)
+                    : (candidate.estimatedTotalCost | localizedCurrency: 'EUR' : 'symbol' : '1.2-2')
+                }}
+              </span>
+            </dd>
+          </div>
+        }
         <div
           class="metric-card"
           [class.metric-positive]="
@@ -315,7 +331,7 @@
         {{ (showAllVehicleData() ? 'vehicle.dossier.less' : 'vehicle.dossier.more') | translate }}
       </button>
     </section>
-    @if (showEstimate()) {
+    @if (canEditEstimate() && showEstimate()) {
       <app-estimate-form
         [candidate]="candidate"
         (saved)="estimateSaved($event)"
@@ -333,7 +349,7 @@
             {{ 'ui.review_how_the_evaluation_changed_over_time' | translate }}
           </p>
         </div>
-        @if (canEvaluate() && !showEstimate()) {
+        @if (canEditEstimate() && !showEstimate()) {
           <button type="button" class="primary-button" [disabled]="busy()" (click)="openEstimate()">
             {{ 'ui.new_estimate' | translate }}
           </button>
@@ -377,7 +393,7 @@
             }}
           </p>
         }
-        @if (estimate.auctionAnalysis; as analysis) {
+        @if (auctionsEnabled ? estimate.auctionAnalysis : null; as analysis) {
           <div class="mx-6 mb-6">
             <app-auction-estimate-summary
               [analysis]="analysis"

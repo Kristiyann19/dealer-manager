@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { CandidateCreateComponent } from './pages/candidate-create.component';
+import { CANDIDATE_AUCTIONS_ENABLED } from '../../configuration/features.config';
 import { CandidateDetailsComponent } from './pages/candidate-details.component';
 import { CandidateListComponent } from './pages/candidate-list.component';
 import { EstimateFormComponent } from './components/estimate-form.component';
@@ -86,6 +87,8 @@ describe('Candidate module HTTP workflows', () => {
     params = new BehaviorSubject(convertToParamMap({ id: '12' }));
     TestBed.configureTestingModule({
       providers: [
+        // Keep exercising the retained auction workflows behind the disabled rollout flag.
+        { provide: CANDIDATE_AUCTIONS_ENABLED, useValue: true },
         provideTranslateService(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -323,17 +326,15 @@ describe('Candidate module HTTP workflows', () => {
     expect(fixture.nativeElement.textContent).toContain(en.errors.unavailable);
     button(fixture, en.ui.try_again).click();
     await new Promise((resolve) => setTimeout(resolve, 400));
-    http
-      .expectOne('/api/candidates/auction-calculation')
-      .flush({
-        financialAnalysis: estimate.financialAnalysis,
-        calculatedFee: 150,
-        recommendedMaxBid: 5400,
-        personalMaxBid: null,
-        profitAtPersonalMaxBid: null,
-        personalLimitExceedsRecommended: false,
-        scenarioBelowTarget: false,
-      });
+    http.expectOne('/api/candidates/auction-calculation').flush({
+      financialAnalysis: estimate.financialAnalysis,
+      calculatedFee: 150,
+      recommendedMaxBid: 5400,
+      personalMaxBid: null,
+      profitAtPersonalMaxBid: null,
+      personalLimitExceedsRecommended: false,
+      scenarioBelowTarget: false,
+    });
     fixture.detectChanges();
     expect(button(fixture, en.candidate.editor.save).disabled).toBe(false);
     const feeType: HTMLSelectElement = fixture.nativeElement.querySelector('#auction-calc-feeType');
@@ -949,5 +950,94 @@ describe('Candidate module HTTP workflows', () => {
     TestBed.inject(TranslateService).use('bg').subscribe();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(bg.errors.unavailable);
+  });
+});
+
+describe('Candidate UI with auctions hidden by default', () => {
+  let http: HttpTestingController;
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideTranslateService(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: new BehaviorSubject(convertToParamMap({ id: '12' })) },
+        },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', en);
+    translate.use('en').subscribe();
+  });
+  afterEach(() => http.verify());
+
+  it('creates direct candidates without exposing the auction selector or fields', () => {
+    expect(TestBed.inject(CANDIDATE_AUCTIONS_ENABLED)).toBe(false);
+    const fixture = TestBed.createComponent(CandidateCreateComponent);
+    fixture.detectChanges();
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    expect(fixture.nativeElement.querySelector('#acquisition-type')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-auction-fields')).toBeNull();
+    input(fixture, '#make', 'BMW');
+    input(fixture, '#model', '320d');
+    input(fixture, '#asking-price', '3000');
+    submit(fixture);
+    const request = http.expectOne('/api/candidates');
+    expect(request.request.body.acquisitionType).toBe(0);
+    expect(request.request.body.auctionDetails).toBeNull();
+    expect(request.request.body.askingPrice).toBe(3000);
+    request.flush(candidate);
+  });
+
+  it('keeps existing records in the list without acquisition filters or labels', () => {
+    const fixture = TestBed.createComponent(CandidateListComponent);
+    fixture.detectChanges();
+    const request = http.expectOne((r) => r.url === '/api/candidates');
+    expect(request.request.params.has('AcquisitionType')).toBe(false);
+    request.flush({ items: [{ ...candidate, acquisitionType: 1 }], totalCount: 1 });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('BMW');
+    expect(fixture.nativeElement.querySelector('select')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain(en.auction.types['1']);
+  });
+
+  it('preserves historical auction data without exposing editing, bidding or a new estimate', () => {
+    const fixture = TestBed.createComponent(CandidateDetailsComponent);
+    fixture.detectChanges();
+    const historical = {
+      ...estimate,
+      auctionAnalysis: {
+        financialAnalysis: estimate.financialAnalysis,
+        calculatedFee: 0,
+        recommendedMaxBid: 2500,
+        personalMaxBid: 3000,
+        profitAtPersonalMaxBid: 4000,
+        personalLimitExceedsRecommended: true,
+        scenarioBelowTarget: false,
+      },
+    };
+    http
+      .expectOne('/api/candidates/12')
+      .flush({
+        ...candidate,
+        acquisitionType: 1,
+        askingPrice: null,
+        latestEstimate: historical,
+        estimateHistory: [historical],
+        estimatedTotalCost: 3000,
+        auctionDetails: { platform: 'BCA', lotNumber: '123', maxBid: 3000 },
+      });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-candidate-auction')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-auction-estimate-summary')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-estimate-form')).toBeNull();
+    expect(button(fixture, en.ui.new_estimate)).toBeUndefined();
+    expect(fixture.nativeElement.textContent).not.toContain(en.auction.scenarioBid);
+    expect(fixture.nativeElement.textContent).toContain(en.ui.estimate_history);
+    http.expectNone('/api/candidates/auction-calculation');
   });
 });
