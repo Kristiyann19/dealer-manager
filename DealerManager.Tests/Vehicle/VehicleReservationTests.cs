@@ -155,11 +155,10 @@ public class VehicleReservationTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/status", new { status = 8 })).StatusCode);
         Assert.Equal(20000, await Balance(db, ids.Account)); Assert.Empty(await db.VehicleReservations.ToListAsync());
     }
-    private class FailOnSave(IUnitOfWork inner, int failAt) : IUnitOfWork
+    private class FailOnSave(IUnitOfWork inner, int failAt) : UnitOfWorkDecorator(inner)
     {
         private int count;
-        public Task<int> SaveChanges(CancellationToken token) => ++count == failAt ? throw new InvalidOperationException("Injected failure") : inner.SaveChanges(token);
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> action, CancellationToken token) => inner.ExecuteInTransaction(action, token);
+        public override Task<int> SaveChangesAsync(CancellationToken token) => ++count == failAt ? throw new InvalidOperationException("Injected failure") : base.SaveChangesAsync(token);
     }
     [Theory]
     [InlineData("reserve", 1)] [InlineData("reserve", 2)] [InlineData("refund", 1)] [InlineData("refund", 2)] [InlineData("sale", 1)] [InlineData("sale", 2)]

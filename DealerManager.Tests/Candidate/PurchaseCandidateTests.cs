@@ -3,8 +3,6 @@ using System.Net.Http.Json;
 using DealerManager.Application.Dtos.Candidate;
 using DealerManager.Application.Dtos.Finance;
 using DealerManager.Application.Dtos.Vehicle;
-using DealerManager.Application.FilterDtos;
-using DealerManager.Application.FilterDtos.Candidate;
 using DealerManager.Application.IRepository;
 using DealerManager.Application.IService.Candidate;
 using DealerManager.Application.IService.Finance;
@@ -16,7 +14,6 @@ using DealerManager.Infrastructure.Service.Candidate;
 using DealerManager.Tests.Finance;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using CandidateEntity = DealerManager.Domain.Entities.Candidate;
 
 namespace DealerManager.Tests.Candidate;
 
@@ -130,10 +127,6 @@ public class PurchaseCandidateTests
         using var scope = factory.Services.CreateScope(); var services = scope.ServiceProvider;
         var failing = new FailAfterPayment(services.GetRequiredService<IUnitOfWork>());
         var service = new PurchaseCandidateService(
-            services.GetRequiredService<IBaseRepository<CandidateEntity, CandidateFilterDto, DealerManagerDbContext>>(),
-            services.GetRequiredService<IBaseRepository<Vehicle, FilterDto<Vehicle>, DealerManagerDbContext>>(),
-            services.GetRequiredService<IBaseRepository<CapitalAccount, FilterDto<CapitalAccount>, DealerManagerDbContext>>(),
-            services.GetRequiredService<IBaseRepository<FinancialTransaction, FilterDto<FinancialTransaction>, DealerManagerDbContext>>(),
             services.GetRequiredService<ICapitalAccountService>(), failing, factory.Clock);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.PurchaseCandidate(ids.candidate, new() { CapitalAccountId = ids.account, ActualPurchasePrice = 6300 }, default));
         var db = services.GetRequiredService<DealerManagerDbContext>();
@@ -143,15 +136,14 @@ public class PurchaseCandidateTests
         Assert.Single(await db.FinancialTransactions.ToListAsync());
         Assert.Equal(20000, await services.GetRequiredService<ICapitalAccountService>().GetBalance(ids.account, default));
     }
-    private sealed class FailAfterPayment(IUnitOfWork inner) : IUnitOfWork
+    private sealed class FailAfterPayment(IUnitOfWork inner) : UnitOfWorkDecorator(inner)
     {
         private int saves;
-        public async Task<int> SaveChanges(CancellationToken token)
+        public override async Task<int> SaveChangesAsync(CancellationToken token)
         {
-            var result = await inner.SaveChanges(token);
+            var result = await base.SaveChangesAsync(token);
             if (++saves == 2) throw new InvalidOperationException("Simulated failure after payment save");
             return result;
         }
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> action, CancellationToken token) => inner.ExecuteInTransaction(action, token);
     }
 }

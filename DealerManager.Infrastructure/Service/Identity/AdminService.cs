@@ -97,7 +97,7 @@ public sealed class AdminService(DealerManagerDbContext db, IMapper mapper, User
             dealership.IsActive = request.IsActive!.Value;
             foreach (var member in members) EnsureSucceeded(await users.UpdateSecurityStampAsync(member));
             AddAudit(actor, dealership.IsActive ? AdminAuditAction.DealershipActivated : AdminAuditAction.DealershipSuspended, id, dealership.Name, request.Reason);
-            await unitOfWork.SaveChanges(cancellation);
+            await unitOfWork.SaveChangesAsync(cancellation);
             return true;
         }, token);
     }
@@ -113,7 +113,7 @@ public sealed class AdminService(DealerManagerDbContext db, IMapper mapper, User
             user.IsActive = request.IsActive!.Value;
             EnsureSucceeded(await users.UpdateSecurityStampAsync(user));
             AddAudit(actor, user.IsActive ? AdminAuditAction.UserActivated : AdminAuditAction.UserSuspended, id, user.Email!, request.Reason);
-            await unitOfWork.SaveChanges(cancellation);
+            await unitOfWork.SaveChangesAsync(cancellation);
             return true;
         }, token);
     }

@@ -16,9 +16,9 @@ public partial class VehicleService
         Validate(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await vehicles.GetById(vehicleId, token, query => query.AsTracking())
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking())
                 ?? throw new VehicleNotFoundException(vehicleId);
-            if (await listings.GetQueryByProperties(l => l.VehicleId == vehicleId && l.IsActive).AnyAsync(token))
+            if (await unitOfWork.VehicleListings.GetQueryByProperties(l => l.VehicleId == vehicleId && l.IsActive).AnyAsync(token))
                 throw Conflict("alreadyListed", "The vehicle already has an active listing.");
             if (vehicle.Status != VehicleStatus.ReadyForSale)
                 throw Conflict("notReadyForListing", "Only a ReadyForSale vehicle can be listed.");
@@ -29,8 +29,8 @@ public partial class VehicleService
                 VehicleId = vehicleId, ListingPrice = request.ListingPrice,
                 ListedAt = request.ListedAt?.ToUniversalTime() ?? now, IsActive = true, CreatedAt = now
             };
-            await listings.Create(listing);
-            await statusHistory.Create(new VehicleStatusHistory
+            await unitOfWork.VehicleListings.Create(listing);
+            await unitOfWork.VehicleStatusHistory.Create(new VehicleStatusHistory
             {
                 VehicleId = vehicleId, FromStatus = VehicleStatus.ReadyForSale, ToStatus = VehicleStatus.Listed,
                 ChangedAt = now, ChangedByUserId = null
@@ -38,7 +38,7 @@ public partial class VehicleService
             vehicle.Status = VehicleStatus.Listed;
             try
             {
-                await unitOfWork.SaveChanges(token);
+                await unitOfWork.SaveChangesAsync(token);
             }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehicleListings_VehicleId" })
@@ -56,7 +56,7 @@ public partial class VehicleService
     }
 
     private Task<VehicleListingDto?> LoadCurrentListing(int vehicleId, CancellationToken token)
-        => listings.GetQueryByProperties(l => l.VehicleId == vehicleId && l.IsActive)
+        => unitOfWork.VehicleListings.GetQueryByProperties(l => l.VehicleId == vehicleId && l.IsActive)
             .ProjectTo<VehicleListingDto>(mapper.ConfigurationProvider).SingleOrDefaultAsync(token);
 
 }

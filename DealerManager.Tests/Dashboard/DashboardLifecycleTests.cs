@@ -124,9 +124,9 @@ internal sealed class RollbackPostgresFactory : WebApplicationFactory<Program>
         }
         else base.Dispose(disposing);
     }
-    private sealed class EnlistedUnitOfWork(DealerManagerDbContext db) : IUnitOfWork
+    private sealed class EnlistedUnitOfWork(DealerManagerDbContext db) : UnitOfWorkDecorator(new DealerManager.Infrastructure.Repository.UnitOfWork(db))
     {
-        public Task<int> SaveChanges(CancellationToken token) => db.SaveChangesAsync(token);
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token) => operation(token);
+        public override Task<int> SaveChangesAsync(CancellationToken token) => db.SaveChangesAsync(token);
+        public override Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token) => operation(token);
     }
 }

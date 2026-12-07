@@ -240,17 +240,15 @@ public class CandidateServiceTests
         Assert.Empty(await store.Context.FinancialTransactions.ToListAsync());
     }
 
-    private sealed class FailingSaveUnitOfWork(IUnitOfWork inner) : IUnitOfWork
+    private sealed class FailingSaveUnitOfWork(IUnitOfWork inner) : UnitOfWorkDecorator(inner)
     {
         public bool FailAfterSave { get; set; }
-        public async Task<int> SaveChanges(CancellationToken token)
+        public override async Task<int> SaveChangesAsync(CancellationToken token)
         {
-            var count = await inner.SaveChanges(token);
+            var count = await base.SaveChangesAsync(token);
             if (FailAfterSave) throw new InvalidOperationException("Simulated failure after database write");
             return count;
         }
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token)
-            => inner.ExecuteInTransaction(operation, token);
     }
 
     [Fact]
@@ -331,7 +329,7 @@ public class CandidateServiceTests
                 CandidateId = candidate.Id, Version = 1,
                 CandidateEstimateItems = [new() { Category = CostCategory.Repair, Description = "Repair", EstimatedAmount = 25 }]
             });
-            await store.UnitOfWork.SaveChanges(token);
+            await store.UnitOfWork.SaveChangesAsync(token);
             throw new InvalidOperationException("Simulated failure after saving");
         }, Token));
 

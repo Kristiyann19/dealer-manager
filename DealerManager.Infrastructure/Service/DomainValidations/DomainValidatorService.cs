@@ -1,4 +1,5 @@
-﻿using DealerManager.Application.IService.DomainValidations;
+﻿using DealerManager.Application.Dtos.DomainValidations;
+using DealerManager.Application.IService.DomainValidations;
 using DealerManager.Domain.Enums.DomainValidations;
 
 namespace DealerManager.Infrastructure.Service.DomainValidations

@@ -8,7 +8,7 @@ using System.Linq.Expressions;
 
 namespace DealerManager.Infrastructure.Repository
 {
-    public class BaseRepository<TEntity, TFilter, TDbContext> : IBaseRepository<TEntity, TFilter, TDbContext>
+    public class BaseRepository<TEntity, TFilter, TDbContext> : IBaseRepository<TEntity, TFilter>
         where TEntity : Entity
         where TFilter : FilterDto<TEntity>, new()
         where TDbContext : DbContext

@@ -165,11 +165,10 @@ public partial class VehicleFinanceTests
         var db = services.GetRequiredService<DealerManagerDbContext>(); Assert.Equal(2, await db.FinancialTransactions.CountAsync()); Assert.Empty(await db.VehicleExpenses.ToListAsync());
         Assert.Equal(13700, await Balance(factory, ids.Account));
     }
-    private sealed class FailOnSave(IUnitOfWork inner, int failAt) : IUnitOfWork
+    private sealed class FailOnSave(IUnitOfWork inner, int failAt) : UnitOfWorkDecorator(inner)
     {
         private int saves;
-        public async Task<int> SaveChanges(CancellationToken token) { var result = await inner.SaveChanges(token); if (++saves == failAt) throw new InvalidOperationException("Simulated failure"); return result; }
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> action, CancellationToken token) => inner.ExecuteInTransaction(action, token);
+        public override async Task<int> SaveChangesAsync(CancellationToken token) { var result = await base.SaveChangesAsync(token); if (++saves == failAt) throw new InvalidOperationException("Simulated failure"); return result; }
     }
 }
 

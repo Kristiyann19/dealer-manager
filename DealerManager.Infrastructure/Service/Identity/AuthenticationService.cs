@@ -27,7 +27,7 @@ public sealed class AuthenticationService(DealerManagerDbContext db, UserManager
             user = await unitOfWork.ExecuteInTransaction(async cancellation => {
                 var dealership = new Dealership { Name = request.DealershipName.Trim(), CreatedAt = clock.GetUtcNow() };
                 db.Dealerships.Add(dealership);
-                await unitOfWork.SaveChanges(cancellation);
+                await unitOfWork.SaveChangesAsync(cancellation);
                 var createdUser = new ApplicationUser { UserName = email, Email = email, DealershipId = dealership.Id };
                 var created = await users.CreateAsync(createdUser, request.Password);
                 if (!created.Succeeded) throw new AuthRequestException(string.Join(" ", created.Errors.Select(e => e.Description)));

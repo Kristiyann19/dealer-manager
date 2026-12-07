@@ -16,17 +16,17 @@ public partial class VehicleService
         Validate(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await vehicles.GetById(vehicleId, token, q => q.AsTracking())
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking())
                 ?? throw new VehicleNotFoundException(vehicleId);
             if (vehicle.Status != VehicleStatus.Listed)
                 throw Conflict("notListedForReservation", "Only a listed vehicle can be reserved.");
-            var listing = await listings.GetByProperties(l => l.VehicleId == vehicleId && l.IsActive, token)
+            var listing = await unitOfWork.VehicleListings.GetByProperties(l => l.VehicleId == vehicleId && l.IsActive, token)
                 ?? throw Conflict("activeListingRequired", "An active listing is required.");
-            if (await reservations.AnyEntity(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active, token))
+            if (await unitOfWork.VehicleReservations.AnyEntity(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active, token))
                 throw Conflict("activeReservationExists", "The vehicle already has an active reservation.");
             if (request.DepositAmount > listing.ListingPrice)
                 throw Conflict("depositExceedsPrice", "The deposit cannot exceed the listing price.");
-            var account = await accounts.GetById(request.CapitalAccountId, token)
+            var account = await unitOfWork.CapitalAccounts.GetById(request.CapitalAccountId, token)
                 ?? throw new CapitalAccountNotFoundException(request.CapitalAccountId);
             if (!account.IsActive) throw Conflict("inactive", "The capital account is inactive.");
             if (!string.Equals(account.Currency.Trim(), "EUR", StringComparison.OrdinalIgnoreCase))
@@ -40,8 +40,8 @@ public partial class VehicleService
                 Direction = TransactionDirection.In, Amount = request.DepositAmount,
                 Description = $"Капаро за {vehicle.Make} {vehicle.Model}", OccurredAt = reservedAt, CreatedAt = now
             };
-            await transactions.Create(deposit);
-            await unitOfWork.SaveChanges(token);
+            await unitOfWork.FinancialTransactions.Create(deposit);
+            await unitOfWork.SaveChangesAsync(token);
             var reservation = new VehicleReservation {
                 VehicleId = vehicleId, CustomerName = request.CustomerName.Trim(),
                 CustomerPhone = Normalize(request.CustomerPhone), CustomerEmail = Normalize(request.CustomerEmail),
@@ -49,13 +49,13 @@ public partial class VehicleService
                 ReservedAt = reservedAt, ExpiresAt = request.ExpiresAt?.ToUniversalTime(),
                 Status = VehicleReservationStatus.Active, Notes = Normalize(request.Notes), CreatedAt = now
             };
-            await reservations.Create(reservation);
+            await unitOfWork.VehicleReservations.Create(reservation);
             vehicle.Status = VehicleStatus.Reserved;
-            await statusHistory.Create(new VehicleStatusHistory {
+            await unitOfWork.VehicleStatusHistory.Create(new VehicleStatusHistory {
                 VehicleId = vehicleId, FromStatus = VehicleStatus.Listed, ToStatus = VehicleStatus.Reserved,
                 ChangedAt = reservedAt, Notes = Normalize(request.Notes)
             });
-            try { await unitOfWork.SaveChanges(token); }
+            try { await unitOfWork.SaveChangesAsync(token); }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehicleReservations_VehicleId" })
             { throw Conflict("activeReservationExists", "The vehicle already has an active reservation."); }
@@ -68,14 +68,14 @@ public partial class VehicleService
         Validate(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await vehicles.GetById(vehicleId, token, q => q.AsTracking())
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking())
                 ?? throw new VehicleNotFoundException(vehicleId);
-            var reservation = await reservations.GetByProperties(r => r.Id == reservationId && r.VehicleId == vehicleId, token,
+            var reservation = await unitOfWork.VehicleReservations.GetByProperties(r => r.Id == reservationId && r.VehicleId == vehicleId, token,
                 q => q.AsTracking().Include(r => r.DepositTransaction))
                 ?? throw new VehicleReservationNotFoundException(reservationId);
             if (reservation.Status != VehicleReservationStatus.Active || vehicle.Status != VehicleStatus.Reserved)
                 throw Conflict("reservationNotActive", "Only an active reservation can be cancelled.");
-            if (!await listings.AnyEntity(l => l.VehicleId == vehicleId && l.IsActive, token))
+            if (!await unitOfWork.VehicleListings.AnyEntity(l => l.VehicleId == vehicleId && l.IsActive, token))
                 throw Conflict("activeListingRequired", "An active listing is required.");
             var now = clock.GetUtcNow();
             var cancelledAt = request.CancelledAt?.ToUniversalTime() ?? now;
@@ -90,19 +90,19 @@ public partial class VehicleService
                     Direction = TransactionDirection.Out, Amount = reservation.DepositAmount,
                     Description = $"Връщане на капаро за {vehicle.Make} {vehicle.Model}", OccurredAt = cancelledAt, CreatedAt = now
                 };
-                await transactions.Create(refund);
-                await unitOfWork.SaveChanges(token);
+                await unitOfWork.FinancialTransactions.Create(refund);
+                await unitOfWork.SaveChangesAsync(token);
                 reservation.RefundTransactionId = refund.Id;
             }
             reservation.Status = VehicleReservationStatus.Cancelled;
             reservation.CancelledAt = cancelledAt;
             reservation.CancellationNotes = Normalize(request.Notes);
             vehicle.Status = VehicleStatus.Listed;
-            await statusHistory.Create(new VehicleStatusHistory {
+            await unitOfWork.VehicleStatusHistory.Create(new VehicleStatusHistory {
                 VehicleId = vehicleId, FromStatus = VehicleStatus.Reserved, ToStatus = VehicleStatus.Listed,
                 ChangedAt = cancelledAt, Notes = Normalize(request.Notes)
             });
-            await unitOfWork.SaveChanges(token);
+            await unitOfWork.SaveChangesAsync(token);
             return await ReservationDto(reservation.Id, token);
         }, cancellationToken);
     }
@@ -112,14 +112,14 @@ public partial class VehicleService
         return await LoadActiveReservation(vehicleId, cancellationToken);
     }
     private Task<VehicleReservationDto?> LoadActiveReservation(int vehicleId, CancellationToken token)
-        => reservations.GetQueryByProperties(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active)
+        => unitOfWork.VehicleReservations.GetQueryByProperties(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active)
             .ProjectTo<VehicleReservationDto>(mapper.ConfigurationProvider).SingleOrDefaultAsync(token);
     private Task<VehicleReservationDto> ReservationDto(int id, CancellationToken token)
-        => reservations.GetQueryByProperties(r => r.Id == id).ProjectTo<VehicleReservationDto>(mapper.ConfigurationProvider).SingleAsync(token);
+        => unitOfWork.VehicleReservations.GetQueryByProperties(r => r.Id == id).ProjectTo<VehicleReservationDto>(mapper.ConfigurationProvider).SingleAsync(token);
     public async Task<IReadOnlyList<VehicleReservationDto>> GetReservations(int vehicleId, CancellationToken cancellationToken)
     {
         await LoadVehicle(vehicleId, cancellationToken);
-        return await reservations.GetQueryByProperties(r => r.VehicleId == vehicleId)
+        return await unitOfWork.VehicleReservations.GetQueryByProperties(r => r.VehicleId == vehicleId)
             .OrderByDescending(r => r.ReservedAt).ThenByDescending(r => r.Id)
             .ProjectTo<VehicleReservationDto>(mapper.ConfigurationProvider).ToListAsync(cancellationToken);
     }

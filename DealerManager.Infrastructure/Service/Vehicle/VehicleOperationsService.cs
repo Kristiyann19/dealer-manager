@@ -17,7 +17,7 @@ public partial class VehicleService
         Validate(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await vehicles.GetById(vehicleId, token, query => query.AsTracking())
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking())
                 ?? throw new VehicleNotFoundException(vehicleId);
             if (vehicle.Status >= VehicleStatus.Listed)
                 throw Conflict("statusLocked", "Listed, reserved and sold vehicles require dedicated business actions.");
@@ -31,16 +31,16 @@ public partial class VehicleService
                 ChangedAt = clock.GetUtcNow(), ChangedByUserId = null, Notes = Normalize(request.Notes)
             };
             vehicle.Status = next;
-            await statusHistory.Create(history);
-            await unitOfWork.SaveChanges(token);
-            return await statusHistory.GetQueryByProperties(h => h.Id == history.Id).ProjectTo<VehicleStatusHistoryDto>(mapper.ConfigurationProvider).SingleAsync(token);
+            await unitOfWork.VehicleStatusHistory.Create(history);
+            await unitOfWork.SaveChangesAsync(token);
+            return await unitOfWork.VehicleStatusHistory.GetQueryByProperties(h => h.Id == history.Id).ProjectTo<VehicleStatusHistoryDto>(mapper.ConfigurationProvider).SingleAsync(token);
         }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<VehicleStatusHistoryDto>> GetStatusHistory(int vehicleId, CancellationToken cancellationToken)
     {
         await LoadVehicle(vehicleId, cancellationToken);
-        return await statusHistory.GetQueryByProperties(h => h.VehicleId == vehicleId)
+        return await unitOfWork.VehicleStatusHistory.GetQueryByProperties(h => h.VehicleId == vehicleId)
             .OrderByDescending(h => h.ChangedAt).ThenByDescending(h => h.Id)
             .ProjectTo<VehicleStatusHistoryDto>(mapper.ConfigurationProvider).ToListAsync(cancellationToken);
     }
@@ -53,26 +53,26 @@ public partial class VehicleService
         Validate(filter);
         if (filter.Offset < 0 || (!filter.GetAllData && (filter.Limit < 1 || filter.Limit > 500)))
             throw new ValidationException("Offset must be non-negative and Limit must be between 1 and 500.");
-        var (page, total) = await vehicles.GetAll(filter, cancellationToken, orderBy: q => q.OrderByDescending(v => v.Id));
+        var (page, total) = await unitOfWork.Vehicles.GetAll(filter, cancellationToken, orderBy: q => q.OrderByDescending(v => v.Id));
         if (page.Count == 0) return new() { TotalCount = total };
         var ids = page.Select(v => v.Id).ToArray();
         var candidateIds = page.Where(v => v.SourceCandidateId.HasValue).Select(v => v.SourceCandidateId!.Value).ToArray();
 
         // Batch aggregates for the selected page: query count does not grow with inventory size.
-        var investments = await FinancialQueries.Investments(vehicles.GetQueryByProperties(v => ids.Contains(v.Id)),
-            transactions.GetQueryByProperties(_ => true)).ToDictionaryAsync(v => v.VehicleId, cancellationToken);
-        var forecasts = await estimates.GetQueryByProperties(e => candidateIds.Contains(e.CandidateId) && e.IsDecisionSnapshot)
+        var investments = await FinancialQueries.Investments(unitOfWork.Vehicles.GetQueryByProperties(v => ids.Contains(v.Id)),
+            unitOfWork.FinancialTransactions.GetQueryByProperties(_ => true)).ToDictionaryAsync(v => v.VehicleId, cancellationToken);
+        var forecasts = await unitOfWork.CandidateEstimates.GetQueryByProperties(e => candidateIds.Contains(e.CandidateId) && e.IsDecisionSnapshot)
             .Select(e => new { e.CandidateId, e.ExpectedSellingPrice }).ToDictionaryAsync(e => e.CandidateId, e => e.ExpectedSellingPrice, cancellationToken);
-        var costPlans = await plans.GetQueryByProperties(i => ids.Contains(i.VehicleId))
+        var costPlans = await unitOfWork.VehicleCostPlanItems.GetQueryByProperties(i => ids.Contains(i.VehicleId))
             .Select(i => new { i.VehicleId, Plan = new VehicleCostPlanItemDto {
                 CurrentEstimatedAmount = i.CurrentEstimatedAmount, CommittedAmount = i.CommittedAmount,
                 IsCancelled = i.IsCancelled, ActualPaid = i.VehicleExpenses.Where(e => !e.IsReversed).Sum(e => (decimal?)e.Amount) ?? 0m
             } }).ToListAsync(cancellationToken);
         var plansByVehicle = costPlans.ToLookup(i => i.VehicleId, i => i.Plan);
-        var listingPrices = await listings.GetQueryByProperties(l => ids.Contains(l.VehicleId)
+        var listingPrices = await unitOfWork.VehicleListings.GetQueryByProperties(l => ids.Contains(l.VehicleId)
                 && !l.Vehicle.VehicleListings.Any(newer => newer.Id > l.Id))
             .ToDictionaryAsync(l => l.VehicleId, l => (decimal?)l.ListingPrice, cancellationToken);
-        var soldVehicles = await sales.GetQueryByProperties(s => ids.Contains(s.VehicleId))
+        var soldVehicles = await unitOfWork.VehicleSales.GetQueryByProperties(s => ids.Contains(s.VehicleId))
             .Select(s => new { s.VehicleId, s.SalePrice, s.SoldAt }).ToDictionaryAsync(s => s.VehicleId, cancellationToken);
         return new()
         {

@@ -10,10 +10,10 @@ public partial class VehicleService
         Validate(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await vehicles.GetById(id, token, query => query.AsTracking())
+            var vehicle = await unitOfWork.Vehicles.GetById(id, token, query => query.AsTracking())
                 ?? throw new VehicleNotFoundException(id);
             mapper.Map(request, vehicle);
-            await unitOfWork.SaveChanges(token);
+            await unitOfWork.SaveChangesAsync(token);
             return await GetDetails(id, token);
         }, cancellationToken);
     }

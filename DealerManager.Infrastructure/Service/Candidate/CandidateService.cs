@@ -1,13 +1,11 @@
 using AutoMapper;
 #nullable enable
 using DealerManager.Application.Dtos.Candidate;
-using DealerManager.Application.FilterDtos;
 using DealerManager.Application.FilterDtos.Candidate;
 using DealerManager.Application.IRepository;
 using DealerManager.Application.IService.Candidate;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
-using DealerManager.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using CandidateEntity = DealerManager.Domain.Entities.Candidate;
@@ -16,22 +14,16 @@ namespace DealerManager.Infrastructure.Service.Candidate
 {
     public class CandidateService : ICandidateService
     {
-        private readonly IBaseRepository<CandidateEntity, CandidateFilterDto, DealerManagerDbContext> candidates;
-        private readonly IBaseRepository<CandidateEstimate, FilterDto<CandidateEstimate>, DealerManagerDbContext> estimates;
         private readonly IUnitOfWork unitOfWork;
         private readonly ICandidateFinancialCalculator calculator;
         private readonly TimeProvider timeProvider;
         private readonly IMapper mapper;
 
         public CandidateService(
-            IBaseRepository<CandidateEntity, CandidateFilterDto, DealerManagerDbContext> candidates,
-            IBaseRepository<CandidateEstimate, FilterDto<CandidateEstimate>, DealerManagerDbContext> estimates,
             IUnitOfWork unitOfWork,
             ICandidateFinancialCalculator calculator,
             TimeProvider timeProvider, IMapper mapper)
         {
-            this.candidates = candidates;
-            this.estimates = estimates;
             this.unitOfWork = unitOfWork;
             this.calculator = calculator;
             this.timeProvider = timeProvider;
@@ -64,8 +56,8 @@ namespace DealerManager.Infrastructure.Service.Candidate
                 PurchasedAt = null
             };
 
-            await candidates.Create(candidate);
-            await unitOfWork.SaveChanges(cancellationToken);
+            await unitOfWork.Candidates.Create(candidate);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
             return ToDetails(candidate);
         }
 
@@ -75,14 +67,14 @@ namespace DealerManager.Infrastructure.Service.Candidate
             if (filter.Offset < 0 || (!filter.GetAllData && (filter.Limit < 1 || filter.Limit > 500)))
                 throw new ValidationException("Offset must be non-negative and Limit must be between 1 and 500.");
 
-            var (entities, totalCount) = await candidates.GetAll(
+            var (entities, totalCount) = await unitOfWork.Candidates.GetAll(
                 filter, cancellationToken,
                 orderBy: query => query.OrderByDescending(candidate => candidate.Id));
 
             // Load only the latest estimates for the page in one batch (no N+1 or full histories).
             var candidateIds = entities.Select(candidate => candidate.Id).ToList();
-            var estimateQuery = estimates.GetQueryByProperties(_ => true);
-            var latestEstimates = candidateIds.Count == 0 ? [] : await estimates.GetListByProperties(
+            var estimateQuery = unitOfWork.CandidateEstimates.GetQueryByProperties(_ => true);
+            var latestEstimates = candidateIds.Count == 0 ? [] : await unitOfWork.CandidateEstimates.GetListByProperties(
                 estimate => candidateIds.Contains(estimate.CandidateId)
                     && !estimateQuery.Any(newer => newer.CandidateId == estimate.CandidateId
                         && (newer.Version > estimate.Version || (newer.Version == estimate.Version && newer.Id > estimate.Id))),
@@ -116,12 +108,12 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
             return unitOfWork.ExecuteInTransaction(async token =>
             {
-                var candidate = await candidates.GetById(request.CandidateId, token, query => query.AsTracking().Include(c => c.AuctionDetails))
+                var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, token, query => query.AsTracking().Include(c => c.AuctionDetails))
                     ?? throw new CandidateNotFoundException(request.CandidateId);
                 if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
                     throw new CandidateConflictException("Cannot add an estimate to a purchased or rejected candidate.");
 
-                var highestVersion = await estimates.GetQueryByProperties(estimate => estimate.CandidateId == request.CandidateId)
+                var highestVersion = await unitOfWork.CandidateEstimates.GetQueryByProperties(estimate => estimate.CandidateId == request.CandidateId)
                     .Select(estimate => (int?)estimate.Version).MaxAsync(token) ?? 0;
                 if (highestVersion == int.MaxValue)
                     throw new CandidateConflictException("No further estimate versions can be created.");
@@ -147,13 +139,13 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
                 // Leave inverse navigations unset until AddAsync performs EF relationship fixup.
                 // BaseRepository.Create traverses the new graph before tracking it.
-                await estimates.Create(estimate);
+                await unitOfWork.CandidateEstimates.Create(estimate);
                 // The current negotiated price and its estimate are committed together.
                 if (candidate.AcquisitionType == CandidateAcquisitionType.DirectPurchase)
                     candidate.AskingPrice = purchasePrice;
                 candidate.ExpectedSellingPrice = request.ExpectedSellingPrice;
-                candidates.SetEntryModified(candidate);
-                await unitOfWork.SaveChanges(token);
+                unitOfWork.Candidates.SetEntryModified(candidate);
+                await unitOfWork.SaveChangesAsync(token);
                 return ToEstimateDto(estimate);
             }, cancellationToken);
         }
@@ -178,8 +170,8 @@ namespace DealerManager.Infrastructure.Service.Candidate
                 if (candidate.Status != CandidateStatus.Approved)
                 {
                     candidate.Status = CandidateStatus.Approved;
-                    candidates.SetEntryModified(candidate);
-                    await unitOfWork.SaveChanges(token);
+                    unitOfWork.Candidates.SetEntryModified(candidate);
+                    await unitOfWork.SaveChangesAsync(token);
                 }
 
                 // Approval never changes historical estimates or chooses a decision snapshot.
@@ -208,8 +200,8 @@ namespace DealerManager.Infrastructure.Service.Candidate
                             ? rejectionNote : $"{candidate.Notes}\n{rejectionNote}";
                     }
 
-                    candidates.SetEntryModified(candidate);
-                    await unitOfWork.SaveChanges(token);
+                    unitOfWork.Candidates.SetEntryModified(candidate);
+                    await unitOfWork.SaveChangesAsync(token);
                 }
 
                 return ToDetails(candidate);
@@ -218,7 +210,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         private async Task<CandidateEntity> LoadCandidate(int id, CancellationToken cancellationToken, bool tracking = false)
         {
-            return await candidates.GetById(id, cancellationToken, query =>
+            return await unitOfWork.Candidates.GetById(id, cancellationToken, query =>
                 (tracking ? query.AsTracking() : query)
                     .Include(candidate => candidate.AuctionDetails)
                     .Include(candidate => candidate.Vehicle)
@@ -265,7 +257,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
         public async Task<AuctionEstimateAnalysisDto> PreviewAuctionEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
         {
             ValidateEstimateRequest(request);
-            var candidate = await candidates.GetById(request.CandidateId, cancellationToken, q => q.Include(c => c.AuctionDetails))
+            var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, cancellationToken, q => q.Include(c => c.AuctionDetails))
                 ?? throw new CandidateNotFoundException(request.CandidateId);
             if (candidate.AcquisitionType != CandidateAcquisitionType.Auction)
                 throw new ValidationException("The auction calculator is only available for auction candidates.");
@@ -318,7 +310,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
                 if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
                     throw new CandidateConflictException("A closed candidate cannot be edited.");
                 ApplyAuctionDetails(candidate.AuctionDetails, request);
-                await unitOfWork.SaveChanges(token);
+                await unitOfWork.SaveChangesAsync(token);
                 return ToDetails(candidate);
             }, cancellationToken);
         }

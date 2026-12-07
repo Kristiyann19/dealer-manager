@@ -100,10 +100,9 @@ public class VehicleFilesTests
         await Assert.ThrowsAsync<VehicleFileException>(async () => { if (photo) await service.UploadPhotos(id, new() { Type = VehiclePhotoType.Other }, [file], default); else await service.UploadDocument(id, new() { Type = VehicleDocumentType.Other, Title = "Document" }, file, default); });
         Assert.Empty(factory.Storage.Files);
     }
-    private class FailingUnitOfWork(IUnitOfWork inner, int failAt = 1) : IUnitOfWork {
+    private class FailingUnitOfWork(IUnitOfWork inner, int failAt = 1) : UnitOfWorkDecorator(inner) {
         private int calls;
-        public Task<int> SaveChanges(CancellationToken token) => ++calls == failAt ? throw new InvalidOperationException("Injected DB failure") : inner.SaveChanges(token);
-        public Task<T> ExecuteInTransaction<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token) => inner.ExecuteInTransaction(operation, token);
+        public override Task<int> SaveChangesAsync(CancellationToken token) => ++calls == failAt ? throw new InvalidOperationException("Injected DB failure") : base.SaveChangesAsync(token);
     }
     [Theory] [InlineData(true)] [InlineData(false)]
     public async Task DbFailureCleansUpAndDeleteFailureDoesNotRestoreMetadata(bool photo)

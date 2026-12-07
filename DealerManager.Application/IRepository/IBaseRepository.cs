@@ -1,15 +1,13 @@
 ﻿using DealerManager.Application.FilterDtos;
 using DealerManager.Domain.Common;
 using DealerManager.Domain.Enums.BaseRepositories;
-using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
 
 namespace DealerManager.Application.IRepository
 {
-    public interface IBaseRepository<TEntity, TFilterDto, TDbContext>
+    public interface IBaseRepository<TEntity, TFilterDto>
        where TEntity : IEntity
        where TFilterDto : IFilterDto<TEntity>
-       where TDbContext : DbContext
     {
         Task<TEntity> GetById(int id, CancellationToken cancellationToken, Func<IQueryable<TEntity>, IQueryable<TEntity>> includesFunc = null);
         Task<TEntity> GetByProperties(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken, Func<IQueryable<TEntity>, IQueryable<TEntity>> includesFunc = null);

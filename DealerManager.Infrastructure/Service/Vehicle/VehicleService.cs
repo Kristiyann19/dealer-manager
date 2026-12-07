@@ -4,30 +4,18 @@ using DealerManager.Infrastructure.Service.Finance;
 #nullable enable
 using DealerManager.Application.Dtos.Candidate;
 using DealerManager.Application.Dtos.Vehicle;
-using DealerManager.Application.FilterDtos;
 using DealerManager.Application.IRepository;
 using DealerManager.Application.IService.Candidate;
 using DealerManager.Application.IService.Finance;
 using DealerManager.Application.IService.Vehicle;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
-using DealerManager.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using VehicleEntity = DealerManager.Domain.Entities.Vehicle;
 
 namespace DealerManager.Infrastructure.Service.Vehicle;
 public partial class VehicleService(
-    IBaseRepository<VehicleEntity, FilterDto<VehicleEntity>, DealerManagerDbContext> vehicles,
-    IBaseRepository<FinancialTransaction, FilterDto<FinancialTransaction>, DealerManagerDbContext> transactions,
-    IBaseRepository<VehicleCostPlanItem, FilterDto<VehicleCostPlanItem>, DealerManagerDbContext> plans,
-    IBaseRepository<VehicleExpense, FilterDto<VehicleExpense>, DealerManagerDbContext> expenses,
-    IBaseRepository<CapitalAccount, FilterDto<CapitalAccount>, DealerManagerDbContext> accounts,
-    IBaseRepository<CandidateEstimate, FilterDto<CandidateEstimate>, DealerManagerDbContext> estimates,
-    IBaseRepository<VehicleStatusHistory, FilterDto<VehicleStatusHistory>, DealerManagerDbContext> statusHistory,
-    IBaseRepository<VehicleListing, FilterDto<VehicleListing>, DealerManagerDbContext> listings,
-    IBaseRepository<VehicleSale, FilterDto<VehicleSale>, DealerManagerDbContext> sales,
-    IBaseRepository<VehicleReservation, FilterDto<VehicleReservation>, DealerManagerDbContext> reservations,
     ICapitalAccountService finance, ICandidateFinancialCalculator forecastCalculator,
     IUnitOfWork unitOfWork, TimeProvider clock, IMapper mapping,
     DealerManager.Application.IService.Identity.ICurrentUserContext currentUser) : IVehicleService
@@ -37,13 +25,13 @@ public partial class VehicleService(
     public async Task<VehicleDetailsDto> GetDetails(int id, CancellationToken cancellationToken)
     {
         var vehicle = await LoadVehicle(id, cancellationToken);
-        var investment = await FinancialQueries.Investments(vehicles.GetQueryByProperties(v => v.Id == id),
-            transactions.GetQueryByProperties(_ => true)).SingleAsync(cancellationToken);
+        var investment = await FinancialQueries.Investments(unitOfWork.Vehicles.GetQueryByProperties(v => v.Id == id),
+            unitOfWork.FinancialTransactions.GetQueryByProperties(_ => true)).SingleAsync(cancellationToken);
         var purchasePrice = investment.ActualPurchasePrice;
         var actualExpenses = investment.ActualExpenses;
         var plan = await LoadCostPlan(id, cancellationToken);
         var snapshot = vehicle.SourceCandidateId is { } candidateId
-            ? await estimates.GetByProperties(e => e.CandidateId == candidateId && e.IsDecisionSnapshot,
+            ? await unitOfWork.CandidateEstimates.GetByProperties(e => e.CandidateId == candidateId && e.IsDecisionSnapshot,
                 cancellationToken, query => query.Include(e => e.CandidateEstimateItems)) : null;
         OriginalForecastDto? original = null;
         if (snapshot != null)
@@ -57,12 +45,12 @@ public partial class VehicleService(
                 OriginalExpectedProfit = analysis.ExpectedProfit, OriginalExpectedROI = analysis.ExpectedRoi
             };
         }
-        var sale = await sales.GetByProperties(s => s.VehicleId == id, cancellationToken,
+        var sale = await unitOfWork.VehicleSales.GetByProperties(s => s.VehicleId == id, cancellationToken,
             query => query.Include(s => s.FinancialTransaction!).ThenInclude(t => t.CapitalAccount)
                 .Include(s => s.Reservation!).ThenInclude(r => r.DepositTransaction).ThenInclude(t => t.CapitalAccount));
         var salePayment = sale?.FinancialTransaction ?? sale?.Reservation?.DepositTransaction;
         var summary = CalculateFinancialSummary(purchasePrice, actualExpenses, plan, snapshot?.ExpectedSellingPrice, sale?.SalePrice, sale?.SoldAt);
-        var latestListing = await listings.GetQueryByProperties(l => l.VehicleId == id)
+        var latestListing = await unitOfWork.VehicleListings.GetQueryByProperties(l => l.VehicleId == id)
             .OrderByDescending(l => l.Id).ProjectTo<VehicleListingDto>(mapper.ConfigurationProvider).FirstOrDefaultAsync(cancellationToken);
         return mapper.Map(vehicle, new VehicleDetailsDto
         {
@@ -118,15 +106,15 @@ public partial class VehicleService(
         return unitOfWork.ExecuteInTransaction(async token =>
         {
             await LoadVehicle(vehicleId, token);
-            var item = await plans.GetById(itemId, token, query => query.AsTracking());
+            var item = await unitOfWork.VehicleCostPlanItems.GetById(itemId, token, query => query.AsTracking());
             if (item == null || item.VehicleId != vehicleId)
                 throw Conflict("planMismatch", "The cost plan item does not belong to this vehicle.");
             item.CurrentEstimatedAmount = request.CurrentEstimatedAmount;
             item.CommittedAmount = request.CommittedAmount;
             if (request.Description != null) item.Description = request.Description.Trim();
             item.IsCancelled = request.IsCancelled;
-            await unitOfWork.SaveChanges(token);
-            return await plans.GetQueryByProperties(i => i.Id == itemId).ProjectTo<VehicleCostPlanItemDto>(mapper.ConfigurationProvider).SingleAsync(token);
+            await unitOfWork.SaveChangesAsync(token);
+            return await unitOfWork.VehicleCostPlanItems.GetQueryByProperties(i => i.Id == itemId).ProjectTo<VehicleCostPlanItemDto>(mapper.ConfigurationProvider).SingleAsync(token);
         }, cancellationToken);
     }
 
@@ -186,12 +174,12 @@ public partial class VehicleService(
 
     private async Task<CapitalAccount> PurchaseAccount(int vehicleId, CancellationToken token)
     {
-        var accountIds = await transactions.GetQueryByProperties(t => t.VehicleId == vehicleId
+        var accountIds = await unitOfWork.FinancialTransactions.GetQueryByProperties(t => t.VehicleId == vehicleId
                 && t.Type == TransactionType.VehiclePurchase && t.Direction == TransactionDirection.Out)
             .Select(t => t.CapitalAccountId).Distinct().ToListAsync(token);
         if (accountIds.Count != 1)
             throw Conflict("purchaseAccountMissing", "A unique vehicle purchase account could not be determined.");
-        var account = await accounts.GetById(accountIds[0], token)
+        var account = await unitOfWork.CapitalAccounts.GetById(accountIds[0], token)
             ?? throw Conflict("purchaseAccountMissing", "The vehicle purchase account could not be found.");
         if (!account.IsActive) throw Conflict("inactive", "The capital account is inactive.");
         if (!string.Equals(account.Currency.Trim(), "EUR", StringComparison.OrdinalIgnoreCase))
@@ -201,7 +189,7 @@ public partial class VehicleService(
 
     private async Task<VehicleCostPlanItemDto> PayablePlan(int vehicleId, int itemId, CancellationToken token)
     {
-        var item = await plans.GetQueryByProperties(i => i.Id == itemId && i.VehicleId == vehicleId)
+        var item = await unitOfWork.VehicleCostPlanItems.GetQueryByProperties(i => i.Id == itemId && i.VehicleId == vehicleId)
             .ProjectTo<VehicleCostPlanItemDto>(mapper.ConfigurationProvider).SingleOrDefaultAsync(token)
             ?? throw Conflict("planMismatch", "The cost plan item does not belong to this vehicle.");
         if (item.IsCancelled) throw Conflict("cancelledPlan", "A cancelled forecast cannot be paid.");
@@ -225,31 +213,31 @@ public partial class VehicleService(
             Direction = TransactionDirection.Out, Amount = amount, Description = description.Trim(),
             OccurredAt = paidAt?.ToUniversalTime() ?? now, CreatedAt = now
         };
-        await transactions.Create(movement);
+        await unitOfWork.FinancialTransactions.Create(movement);
         // Obtain the FK without passing a tracked graph through the repository's graph helper.
-        await unitOfWork.SaveChanges(token);
+        await unitOfWork.SaveChangesAsync(token);
         var expense = new VehicleExpense
         {
             VehicleId = vehicleId, CostPlanItemId = itemId, Category = category,
             Description = movement.Description, Amount = amount, PaidAt = movement.OccurredAt, CreatedAt = now,
             Supplier = Normalize(supplier), DocumentNumber = Normalize(documentNumber), FinancialTransactionId = movement.Id
         };
-        await expenses.Create(expense);
-        await unitOfWork.SaveChanges(token);
-        return await expenses.GetQueryByProperties(e => e.Id == expense.Id).ProjectTo<VehicleExpenseDto>(mapper.ConfigurationProvider).SingleAsync(token);
+        await unitOfWork.VehicleExpenses.Create(expense);
+        await unitOfWork.SaveChangesAsync(token);
+        return await unitOfWork.VehicleExpenses.GetQueryByProperties(e => e.Id == expense.Id).ProjectTo<VehicleExpenseDto>(mapper.ConfigurationProvider).SingleAsync(token);
     }
 
     public async Task<IReadOnlyList<VehicleExpenseDto>> GetExpenses(int vehicleId, CancellationToken cancellationToken)
     {
         await LoadVehicle(vehicleId, cancellationToken);
-        return await expenses.GetQueryByProperties(e => e.VehicleId == vehicleId)
+        return await unitOfWork.VehicleExpenses.GetQueryByProperties(e => e.VehicleId == vehicleId)
             .OrderByDescending(e => e.PaidAt).ThenByDescending(e => e.Id).ProjectTo<VehicleExpenseDto>(mapper.ConfigurationProvider).ToListAsync(cancellationToken);
     }
 
     private async Task<VehicleEntity> LoadVehicle(int id, CancellationToken token)
-        => await vehicles.GetById(id, token) ?? throw new VehicleNotFoundException(id);
+        => await unitOfWork.Vehicles.GetById(id, token) ?? throw new VehicleNotFoundException(id);
     private async Task<IReadOnlyList<VehicleCostPlanItemDto>> LoadCostPlan(int id, CancellationToken token)
-        => await plans.GetQueryByProperties(i => i.VehicleId == id).OrderBy(i => i.Id).ProjectTo<VehicleCostPlanItemDto>(mapper.ConfigurationProvider).ToListAsync(token);
+        => await unitOfWork.VehicleCostPlanItems.GetQueryByProperties(i => i.VehicleId == id).OrderBy(i => i.Id).ProjectTo<VehicleCostPlanItemDto>(mapper.ConfigurationProvider).ToListAsync(token);
     private static VehicleConflictException Conflict(string code, string message) => new(code, message);
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static void Validate(object? request)

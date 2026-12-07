@@ -11,8 +11,6 @@ namespace DealerManager.WebAPI.Extensions
     {
         public static void ConfigureRepositories(this IServiceCollection services)
         {
-            services.AddScoped(typeof(IBaseRepository<,,>),
-                typeof(BaseRepository<,,>));
             services.AddScoped<IUnitOfWork,
                 UnitOfWork>();
         }
