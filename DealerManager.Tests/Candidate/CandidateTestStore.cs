@@ -1,3 +1,5 @@
+using DealerManager.Infrastructure.Service.DomainValidations;
+using DealerManager.Infrastructure.Service.Validations.Candidate;
 using DealerManager.Tests.Identity;
 using DealerManager.Application.IRepository;
 using DealerManager.Domain.Entities;
@@ -30,9 +32,19 @@ internal sealed class CandidateTestStore : IDisposable
             .UseSqlite(connection).Options, new TestCurrentUser());
         TestOwnerSession.Initialize(Context);
         UnitOfWork = new UnitOfWork(Context);
+        var domainValidator = new DomainValidatorService();
+        var candidateValidation = new CandidateValidationService(domainValidator, Clock);
+        var estimateValidation = new CandidateEstimateValidationService(domainValidator, candidateValidation);
         Service = new CandidateService(
-            decorateUnitOfWork?.Invoke(UnitOfWork) ?? UnitOfWork, new CandidateFinancialCalculator(), Clock,
-            new AutoMapper.MapperConfiguration(config => config.AddMaps(typeof(DealerManager.Infrastructure.AutoMapperProfiles.CandidateProfile).Assembly)).CreateMapper());
+            decorateUnitOfWork?.Invoke(UnitOfWork) ?? UnitOfWork, new CandidateFinancialCalculator(domainValidator, estimateValidation), Clock,
+            new AutoMapper.MapperConfiguration(config => config.AddMaps(typeof(DealerManager.Infrastructure.AutoMapperProfiles.CandidateProfile).Assembly)).CreateMapper(), candidateValidation, estimateValidation);
+    }
+
+    public static CandidateFinancialCalculator CreateCalculator()
+    {
+        var domainValidator = new DomainValidatorService();
+        return new CandidateFinancialCalculator(domainValidator,
+            new CandidateEstimateValidationService(domainValidator, new CandidateValidationService(domainValidator, TimeProvider.System)));
     }
 
     public void Dispose()

@@ -154,8 +154,8 @@ public class DashboardAttentionTests
             await db.SaveChangesAsync();
         }
         using var dbA = factory.TenantDb(userA.Dealership.Id); using var dbB = factory.TenantDb(userB.Dealership.Id);
-        var dataA = await new DashboardService(dbA, clock, new CandidateFinancialCalculator()).GetDashboard(default);
-        var dataB = await new DashboardService(dbB, clock, new CandidateFinancialCalculator()).GetDashboard(default);
+        var dataA = await new DashboardService(dbA, clock, DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator()).GetDashboard(default);
+        var dataB = await new DashboardService(dbB, clock, DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator()).GetDashboard(default);
         Assert.Equal(3, dataA.AttentionCount); Assert.Equal(2, dataB.AttentionCount);
         Assert.All(dataA.AttentionItems, i => Assert.Equal(userA.Dealership.Id.ToString(), i.Make));
         Assert.All(dataB.AttentionItems, i => Assert.Equal(userB.Dealership.Id.ToString(), i.Make));

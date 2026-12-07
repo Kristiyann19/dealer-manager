@@ -2,12 +2,24 @@ using DealerManager.Application.Dtos.Candidate;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using DealerManager.Application.IService.Candidate;
-using System.ComponentModel.DataAnnotations;
+using DealerManager.Application.IService.DomainValidations;
+using DealerManager.Application.IService.Validations.Candidate;
+using DealerManager.Domain.Enums.DomainValidations.CandidateErrorCodes;
 
 namespace DealerManager.Infrastructure.Service.Candidate
 {
     public class CandidateFinancialCalculator : ICandidateFinancialCalculator
     {
+        private readonly IDomainValidatorService domainValidatorService;
+        private readonly ICandidateEstimateValidationService candidateEstimateValidationService;
+
+        public CandidateFinancialCalculator(IDomainValidatorService domainValidatorService,
+            ICandidateEstimateValidationService candidateEstimateValidationService)
+        {
+            this.domainValidatorService = domainValidatorService;
+            this.candidateEstimateValidationService = candidateEstimateValidationService;
+        }
+
         public CandidateFinancialAnalysisDto Calculate(CandidateEstimate estimate)
             => estimate.AuctionTerms == null
                 ? Calculate(estimate.ExpectedSellingPrice, estimate.CandidateEstimateItems.Select(i => i.EstimatedAmount))
@@ -15,22 +27,15 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         public AuctionEstimateAnalysisDto CalculateAuction(CandidateEstimate estimate)
         {
-            var terms = estimate.AuctionTerms ?? throw new ValidationException("Auction terms are required.");
-            var purchases = estimate.CandidateEstimateItems.Where(i => i.Category == CostCategory.Purchase).ToList();
-            if (purchases.Count != 1 || estimate.CandidateEstimateItems.Any(i => i.Category == CostCategory.AuctionFee))
-                throw new ValidationException("Use one purchase item and configure the auction fee only in auction terms.");
-            if (estimate.ExpectedSellingPrice < 0 || estimate.CandidateEstimateItems.Any(i => i.EstimatedAmount < 0)
-                || terms.TargetProfit < 0 || terms.FeeValue < 0 || terms.MinimumFee < 0 || terms.Contingency < 0
-                || terms.PersonalMaxBid < 0 || !Enum.IsDefined(terms.FeeType)
-                || (terms.FeeType == AuctionFeeType.Percentage && terms.FeeValue > 100)
-                || (terms.FeeType == AuctionFeeType.Fixed && terms.MinimumFee != 0))
-                throw new ValidationException("Invalid auction calculation inputs.");
+            candidateEstimateValidationService.AuctionCalculationValidation(estimate);
+            var terms = estimate.AuctionTerms;
+            var purchase = estimate.CandidateEstimateItems.Single(item => item.Category == CostCategory.Purchase);
             try
             {
                 // Round variable fees upwards to a cent: the recommendation must not overstate affordability.
                 decimal Fee(decimal bid) => terms.FeeType == AuctionFeeType.Fixed ? terms.FeeValue
                     : Math.Max(terms.MinimumFee, decimal.Ceiling(bid * terms.FeeValue) / 100m);
-                var bid = purchases[0].EstimatedAmount;
+                var bid = purchase.EstimatedAmount;
                 var other = estimate.CandidateEstimateItems.Where(i => i.Category != CostCategory.Purchase).Sum(i => i.EstimatedAmount)
                     + terms.Contingency;
                 var fee = Fee(bid);
@@ -63,13 +68,15 @@ namespace DealerManager.Infrastructure.Service.Candidate
             }
             catch (OverflowException)
             {
-                throw new ValidationException("The financial amounts exceed the supported decimal range.");
+                domainValidatorService.ThrowErrorMessage(CandidateErrorCode.Candidate_FinancialAmountOverflow, errorText: "The financial amounts exceed the supported decimal range.");
+                throw;
             }
         }
 
         public CandidateFinancialAnalysisDto Calculate(decimal expectedSellingPrice, IEnumerable<decimal> estimatedAmounts)
         {
-            ArgumentNullException.ThrowIfNull(estimatedAmounts);
+            if (estimatedAmounts == null)
+                domainValidatorService.ThrowErrorMessage(CandidateErrorCode.Candidate_EstimateItemsRequired, errorText: "Estimated amounts are required.");
             try
             {
                 var total = estimatedAmounts.Sum();
@@ -83,7 +90,8 @@ namespace DealerManager.Infrastructure.Service.Candidate
             }
             catch (OverflowException)
             {
-                throw new ValidationException("The financial amounts exceed the supported decimal range.");
+                domainValidatorService.ThrowErrorMessage(CandidateErrorCode.Candidate_FinancialAmountOverflow, errorText: "The financial amounts exceed the supported decimal range.");
+                throw;
             }
         }
     }

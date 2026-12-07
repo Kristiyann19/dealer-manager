@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
+using DealerManager.Domain.Enums.DomainValidations.CandidateErrorCodes;
+using DealerManager.Infrastructure.Service.DomainValidations;
 
 namespace DealerManager.WebAPI.ExceptionHandling
 {
@@ -14,6 +16,7 @@ namespace DealerManager.WebAPI.ExceptionHandling
         {
             var statusCode = exception switch
             {
+                DomainErrorException { ErrorMessage.ErrorCode: CandidateErrorCode code } => CandidateDomainErrors.StatusCode(code),
                 DealerManager.Application.IService.Identity.TenantAccessException or CandidateNotFoundException or CapitalAccountNotFoundException or VehicleReservationNotFoundException or VehicleNotFoundException => StatusCodes.Status404NotFound,
                 CandidateConflictException or CapitalAccountConflictException or PurchaseCandidateException or VehicleConflictException or DBConcurrencyException or Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException => StatusCodes.Status409Conflict,
                 DealerManager.Application.IService.Identity.AuthRequestException auth => auth.StatusCode,
@@ -39,6 +42,14 @@ namespace DealerManager.WebAPI.ExceptionHandling
                 Instance = httpContext.Request.Path
             };
             if (exception is PurchaseCandidateException purchase) problem.Extensions["code"] = purchase.Code;
+            if (exception is DomainErrorException { ErrorMessage.ErrorCode: CandidateErrorCode candidateCode } domain)
+            {
+                problem.Extensions["code"] = CandidateDomainErrors.LegacyCode(candidateCode);
+                problem.Extensions["errorCode"] = candidateCode.ToString();
+                problem.Extensions["errorAction"] = domain.ErrorMessage.ErrorAction;
+                problem.Extensions["errorText"] = domain.ErrorMessage.ErrorText;
+                problem.Extensions["errorCount"] = domain.ErrorMessage.ErrorCount;
+            }
             if (exception is DealerManager.Application.IService.Identity.AdminOperationException adminError) problem.Extensions["code"] = adminError.Code;
             if (exception is VehicleFileException fileError) problem.Extensions["code"] = fileError.Code;
             if (exception is VehicleConflictException vehicle) problem.Extensions["code"] = vehicle.Code;

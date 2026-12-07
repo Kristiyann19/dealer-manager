@@ -7,7 +7,7 @@ using DealerManager.Application.IService.Candidate;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
-using System.ComponentModel.DataAnnotations;
+using DealerManager.Application.IService.Validations.Candidate;
 using CandidateEntity = DealerManager.Domain.Entities.Candidate;
 
 namespace DealerManager.Infrastructure.Service.Candidate
@@ -18,25 +18,28 @@ namespace DealerManager.Infrastructure.Service.Candidate
         private readonly ICandidateFinancialCalculator calculator;
         private readonly TimeProvider timeProvider;
         private readonly IMapper mapper;
+        private readonly ICandidateValidationService candidateValidationService;
+        private readonly ICandidateEstimateValidationService candidateEstimateValidationService;
 
         public CandidateService(
             IUnitOfWork unitOfWork,
             ICandidateFinancialCalculator calculator,
-            TimeProvider timeProvider, IMapper mapper)
+            TimeProvider timeProvider, IMapper mapper,
+            ICandidateValidationService candidateValidationService,
+            ICandidateEstimateValidationService candidateEstimateValidationService)
         {
             this.unitOfWork = unitOfWork;
             this.calculator = calculator;
             this.timeProvider = timeProvider;
             this.mapper = mapper;
+            this.candidateValidationService = candidateValidationService;
+            this.candidateEstimateValidationService = candidateEstimateValidationService;
         }
 
         public async Task<CandidateDetailsDto> CreateCandidate(CreateCandidateRequest request, CancellationToken cancellationToken)
         {
-            Validate(request);
-            if (request.AuctionDetails != null) Validate(request.AuctionDetails);
+            candidateValidationService.CreateValidation(request);
             var now = timeProvider.GetUtcNow();
-            if (request.Year is { } year && (year < 1886 || year > now.Year + 1))
-                throw new ValidationException($"Year must be between 1886 and {now.Year + 1}.");
 
             cancellationToken.ThrowIfCancellationRequested();
             var candidate = new CandidateEntity
@@ -64,8 +67,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
         public async Task<CandidateListResultDto> GetCandidates(CandidateFilterDto filter, CancellationToken cancellationToken)
         {
             filter ??= new CandidateFilterDto();
-            if (filter.Offset < 0 || (!filter.GetAllData && (filter.Limit < 1 || filter.Limit > 500)))
-                throw new ValidationException("Offset must be non-negative and Limit must be between 1 and 500.");
+            candidateValidationService.FilterValidation(filter);
 
             var (entities, totalCount) = await unitOfWork.Candidates.GetAll(
                 filter, cancellationToken,
@@ -96,27 +98,22 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         public Task<CandidateEstimateDto> CreateCandidateEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
         {
-            ValidateEstimateRequest(request);
+            candidateEstimateValidationService.ValidateProperties(request);
 
-            var purchaseItems = request.Items.Where(item => item.Category == CostCategory.Purchase).ToList();
-            if (purchaseItems.Count != 1)
-                throw new ValidationException("An estimate must contain exactly one Purchase item.");
-            var purchasePrice = purchaseItems[0].EstimatedAmount;
+            var purchasePrice = request.Items.Single(item => item.Category == CostCategory.Purchase).EstimatedAmount;
 
             // Validate aggregate arithmetic before anything is tracked or written.
             calculator.Calculate(request.ExpectedSellingPrice, request.Items.Select(item => item.EstimatedAmount));
 
             return unitOfWork.ExecuteInTransaction(async token =>
             {
-                var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, token, query => query.AsTracking().Include(c => c.AuctionDetails))
-                    ?? throw new CandidateNotFoundException(request.CandidateId);
-                if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
-                    throw new CandidateConflictException("Cannot add an estimate to a purchased or rejected candidate.");
+                var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, token, query => query.AsTracking().Include(c => c.AuctionDetails));
+                candidateValidationService.CandidateExistsValidation(candidate);
+                candidateEstimateValidationService.CreateValidation(candidate, request);
 
                 var highestVersion = await unitOfWork.CandidateEstimates.GetQueryByProperties(estimate => estimate.CandidateId == request.CandidateId)
                     .Select(estimate => (int?)estimate.Version).MaxAsync(token) ?? 0;
-                if (highestVersion == int.MaxValue)
-                    throw new CandidateConflictException("No further estimate versions can be created.");
+                candidateEstimateValidationService.VersionValidation(highestVersion);
 
                 var estimate = new CandidateEstimate
                 {
@@ -162,10 +159,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
             return unitOfWork.ExecuteInTransaction(async token =>
             {
                 var candidate = await LoadCandidate(id, token, tracking: true);
-                if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
-                    throw new CandidateConflictException("A purchased or rejected candidate cannot be approved.");
-                if (candidate.CandidateEstimates.Count == 0)
-                    throw new CandidateConflictException("At least one estimate is required before approval.");
+                candidateValidationService.ApproveValidation(candidate);
 
                 if (candidate.Status != CandidateStatus.Approved)
                 {
@@ -181,12 +175,11 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         public Task<CandidateDetailsDto> RejectCandidate(int id, RejectCandidateRequest request, CancellationToken cancellationToken)
         {
-            Validate(request);
+            candidateValidationService.ValidateProperties(request);
             return unitOfWork.ExecuteInTransaction(async token =>
             {
                 var candidate = await LoadCandidate(id, token, tracking: true);
-                if (candidate.Status == CandidateStatus.Purchased)
-                    throw new CandidateConflictException("A purchased candidate cannot be rejected.");
+                candidateValidationService.RejectValidation(candidate);
 
                 if (candidate.Status != CandidateStatus.Rejected)
                 {
@@ -210,13 +203,14 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         private async Task<CandidateEntity> LoadCandidate(int id, CancellationToken cancellationToken, bool tracking = false)
         {
-            return await unitOfWork.Candidates.GetById(id, cancellationToken, query =>
+            var candidate = await unitOfWork.Candidates.GetById(id, cancellationToken, query =>
                 (tracking ? query.AsTracking() : query)
                     .Include(candidate => candidate.AuctionDetails)
                     .Include(candidate => candidate.Vehicle)
                     .Include(candidate => candidate.CandidateEstimates)
-                    .ThenInclude(estimate => estimate.CandidateEstimateItems))
-                ?? throw new CandidateNotFoundException(id);
+                    .ThenInclude(estimate => estimate.CandidateEstimateItems));
+            candidateValidationService.CandidateExistsValidation(candidate);
+            return candidate;
         }
 
         private CandidateListDto ToListDto(CandidateEntity candidate, CandidateEstimate? latest)
@@ -256,13 +250,10 @@ namespace DealerManager.Infrastructure.Service.Candidate
 
         public async Task<AuctionEstimateAnalysisDto> PreviewAuctionEstimate(CreateCandidateEstimateRequest request, CancellationToken cancellationToken)
         {
-            ValidateEstimateRequest(request);
-            var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, cancellationToken, q => q.Include(c => c.AuctionDetails))
-                ?? throw new CandidateNotFoundException(request.CandidateId);
-            if (candidate.AcquisitionType != CandidateAcquisitionType.Auction)
-                throw new ValidationException("The auction calculator is only available for auction candidates.");
-            if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
-                throw new CandidateConflictException("A closed candidate cannot be evaluated.");
+            candidateEstimateValidationService.ValidateProperties(request);
+            var candidate = await unitOfWork.Candidates.GetById(request.CandidateId, cancellationToken, q => q.Include(c => c.AuctionDetails));
+            candidateValidationService.CandidateExistsValidation(candidate);
+            candidateEstimateValidationService.PreviewValidation(candidate, request);
             return calculator.CalculateAuction(new CandidateEstimate
             {
                 ExpectedSellingPrice = request.ExpectedSellingPrice,
@@ -276,40 +267,21 @@ namespace DealerManager.Infrastructure.Service.Candidate
         private CandidateAuctionEstimateTerms? GetAuctionTerms(CandidateEntity candidate, CreateCandidateEstimateRequest request)
         {
             if (candidate.AcquisitionType == CandidateAcquisitionType.DirectPurchase)
-            {
-                if (request.AuctionTerms != null) throw new ValidationException("Direct purchases cannot have auction terms.");
                 return null;
-            }
-            if (request.AuctionTerms == null) throw new ValidationException("Auction terms are required for a new auction estimate.");
             var terms = mapper.Map<CandidateAuctionEstimateTerms>(request.AuctionTerms);
             // The version captures the current personal limit; clients cannot overwrite it through an estimate.
             terms.PersonalMaxBid = candidate.AuctionDetails?.MaxBid;
             return terms;
         }
 
-        private static void ValidateEstimateRequest(CreateCandidateEstimateRequest request)
-        {
-            Validate(request);
-            foreach (var item in request.Items) Validate(item);
-            if (request.AuctionTerms != null)
-            {
-                Validate(request.AuctionTerms);
-                if (request.Items.Any(i => i.Category == CostCategory.AuctionFee))
-                    throw new ValidationException("Configure the auction fee only in auction terms to avoid counting it twice.");
-            }
-        }
-
         public Task<CandidateDetailsDto> UpdateAuctionDetails(int id, CandidateAuctionDetailsDto request, CancellationToken cancellationToken)
         {
-            Validate(request);
+            candidateValidationService.AuctionDetailsValidation(request);
             return unitOfWork.ExecuteInTransaction(async token =>
             {
                 var candidate = await LoadCandidate(id, token, tracking: true);
-                if (candidate.AcquisitionType != CandidateAcquisitionType.Auction || candidate.AuctionDetails == null)
-                    throw new CandidateConflictException("This candidate is not an auction candidate.");
-                if (candidate.Status is CandidateStatus.Purchased or CandidateStatus.Rejected)
-                    throw new CandidateConflictException("A closed candidate cannot be edited.");
-                ApplyAuctionDetails(candidate.AuctionDetails, request);
+                candidateValidationService.UpdateAuctionDetailsValidation(candidate);
+                ApplyAuctionDetails(candidate.AuctionDetails!, request);
                 await unitOfWork.SaveChangesAsync(token);
                 return ToDetails(candidate);
             }, cancellationToken);
@@ -325,13 +297,6 @@ namespace DealerManager.Infrastructure.Service.Candidate
             target.ObservedBid = request.ObservedBid;
             target.MaxBid = request.MaxBid;
             return target;
-        }
-
-        private static void Validate(object? request)
-        {
-            if (request == null)
-                throw new ValidationException("A request and its items must not be null.");
-            Validator.ValidateObject(request, new ValidationContext(request), validateAllProperties: true);
         }
 
         private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

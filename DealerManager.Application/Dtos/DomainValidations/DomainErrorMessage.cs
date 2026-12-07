@@ -1,12 +1,11 @@
 ﻿using DealerManager.Domain.Enums.DomainValidations;
 using System.Text.Json.Serialization;
-using Newtonsoft.Json.Converters;
 
 namespace DealerManager.Application.Dtos.DomainValidations
 {
     public class DomainErrorMessage
     {
-        [JsonConverter(typeof(StringEnumConverter))]
+        [JsonConverter(typeof(DomainErrorCodeJsonConverter))]
         public Enum ErrorCode { get; set; }
         public DomainErrorAction? ErrorAction { get; set; }
         public string ErrorText { get; set; }

@@ -5,44 +5,28 @@ using DealerManager.Application.IService.Finance;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
-using System.ComponentModel.DataAnnotations;
+using DealerManager.Application.IService.Validations.Candidate;
 using VehicleEntity = DealerManager.Domain.Entities.Vehicle;
 
 namespace DealerManager.Infrastructure.Service.Candidate;
 
 public class PurchaseCandidateService(
-    ICapitalAccountService finance, IUnitOfWork unitOfWork, TimeProvider clock) : IPurchaseCandidateService
+    ICapitalAccountService finance, IUnitOfWork unitOfWork, TimeProvider clock,
+    IPurchaseCandidateValidationService purchaseCandidateValidationService) : IPurchaseCandidateService
 {
     public Task<PurchaseCandidateResultDto> PurchaseCandidate(int candidateId, PurchaseCandidateRequest request, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        Validator.ValidateObject(request, new ValidationContext(request), true);
+        purchaseCandidateValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
             var candidate = await unitOfWork.Candidates.GetById(candidateId, token, query => query.AsTracking()
-                .Include(c => c.CandidateEstimates).ThenInclude(e => e.CandidateEstimateItems))
-                ?? throw new CandidateNotFoundException(candidateId);
-            if (candidate.AcquisitionType == CandidateAcquisitionType.Auction)
-                throw Conflict("auctionPurchasePending", "Auction purchase requires a confirmed auction outcome, which is not supported yet.");
-            if (candidate.Status != CandidateStatus.Approved)
-                throw Conflict("status", "Only an approved candidate can be purchased.");
-            if (await unitOfWork.Vehicles.AnyEntity(v => v.SourceCandidateId == candidateId, token))
-                throw Conflict("alreadyPurchased", "A vehicle already exists for this candidate.");
-            var estimate = candidate.CandidateEstimates.OrderByDescending(e => e.Version).ThenByDescending(e => e.Id).FirstOrDefault()
-                ?? throw Conflict("estimate", "A financial estimate is required before purchase.");
-            if (candidate.CandidateEstimates.Any(e => e.IsDecisionSnapshot))
-                throw Conflict("snapshot", "A decision snapshot already exists. Historical estimates cannot be replaced.");
-            if (candidate.Year is not { } year || year < 1886 || year > clock.GetUtcNow().Year + 1)
-                throw Conflict("year", "A valid candidate year is required before purchase.");
-            var account = await unitOfWork.CapitalAccounts.GetById(request.CapitalAccountId, token)
-                ?? throw new CapitalAccountNotFoundException(request.CapitalAccountId);
-            if (!account.IsActive) throw Conflict("inactive", "The capital account is inactive.");
-            // Vehicle estimates currently use EUR throughout the application.
-            if (!string.Equals(account.Currency.Trim(), "EUR", StringComparison.OrdinalIgnoreCase))
-                throw Conflict("currency", "Vehicle purchases require an EUR capital account.");
+                .Include(c => c.CandidateEstimates).ThenInclude(e => e.CandidateEstimateItems));
+            await purchaseCandidateValidationService.PurchaseValidation(candidate, token);
+            var estimate = candidate.CandidateEstimates.OrderByDescending(e => e.Version).ThenByDescending(e => e.Id).First();
+            var account = await unitOfWork.CapitalAccounts.GetById(request.CapitalAccountId, token);
+            purchaseCandidateValidationService.CapitalAccountValidation(account);
             var previousBalance = await finance.GetBalance(account.Id, token);
-            if (previousBalance < request.ActualPurchasePrice)
-                throw Conflict("insufficientCapital", "Insufficient available capital for this purchase.");
+            purchaseCandidateValidationService.AvailableCapitalValidation(previousBalance, request.ActualPurchasePrice);
 
             var now = clock.GetUtcNow();
             var purchaseDate = request.PurchaseDate?.ToUniversalTime() ?? now;
@@ -52,7 +36,7 @@ public class PurchaseCandidateService(
             var vehicle = new VehicleEntity
             {
                 SourceCandidateId = candidate.Id, Make = candidate.Make, Model = candidate.Model,
-                Year = year, Mileage = candidate.Mileage, Vin = candidate.Vin,
+                Year = candidate.Year.Value, Mileage = candidate.Mileage, Vin = candidate.Vin,
                 Status = VehicleStatus.Purchased, PurchaseDate = purchaseDate, CreatedAt = now,
                 VehicleCostPlanItems = estimate.CandidateEstimateItems.Where(i => i.Category != CostCategory.Purchase)
                     .Select(i => new VehicleCostPlanItem
@@ -80,5 +64,4 @@ public class PurchaseCandidateService(
             };
         }, cancellationToken);
     }
-    private static PurchaseCandidateException Conflict(string code, string message) => new(code, message);
 }

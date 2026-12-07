@@ -1,3 +1,5 @@
+using DealerManager.Domain.Enums.DomainValidations.CandidateErrorCodes;
+using DealerManager.Infrastructure.Service.DomainValidations;
 using DealerManager.Application.Dtos.Candidate;
 using DealerManager.Application.FilterDtos.Candidate;
 using DealerManager.Application.IService.Candidate;
@@ -6,7 +8,6 @@ using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using System.ComponentModel.DataAnnotations;
 using System.Data;
 
 namespace DealerManager.Tests.Candidate;
@@ -91,7 +92,12 @@ public class CandidateServiceTests
             case "missingPrice": request.AskingPrice = null; break;
         }
 
-        await Assert.ThrowsAsync<ValidationException>(() => store.Service.CreateCandidate(request, Token));
+        await AssertDomainError(field switch
+        {
+            "oldYear" or "futureYear" => CandidateErrorCode.Candidate_InvalidYear,
+            "missingPrice" => CandidateErrorCode.Candidate_AskingPriceRequiredForDirectPurchase,
+            _ => CandidateErrorCode.Candidate_InvalidRequest
+        }, () => store.Service.CreateCandidate(request, Token));
         Assert.Empty(await store.Context.Candidates.ToListAsync());
     }
 
@@ -190,7 +196,12 @@ public class CandidateServiceTests
             case "duplicatePurchase": request.Items.Add(new() { Category = CostCategory.Purchase, Description = "Duplicate", EstimatedAmount = 100 }); break;
         }
 
-        await Assert.ThrowsAsync<ValidationException>(() => store.Service.CreateCandidateEstimate(request, Token));
+        await AssertDomainError(field switch
+        {
+            "empty" or "null" => CandidateErrorCode.Candidate_EstimateItemsRequired,
+            "missingPurchase" or "duplicatePurchase" => CandidateErrorCode.Candidate_EstimateMustContainExactlyOnePurchaseItem,
+            _ => CandidateErrorCode.Candidate_InvalidRequest
+        }, () => store.Service.CreateCandidateEstimate(request, Token));
         Assert.Empty(await store.Context.CandidateEstimates.ToListAsync());
         Assert.Empty(await store.Context.CandidateEstimateItems.ToListAsync());
         store.Context.ChangeTracker.Clear();
@@ -256,7 +267,7 @@ public class CandidateServiceTests
     {
         using var store = new CandidateTestStore();
         var candidate = await store.Service.CreateCandidate(NewCandidate(), Token);
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.ApproveCandidate(candidate.Id, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotApproveWithoutEstimate, () => store.Service.ApproveCandidate(candidate.Id, Token));
         await store.Service.CreateCandidateEstimate(Estimate(candidate.Id), Token);
         var approved = await store.Service.ApproveCandidate(candidate.Id, Token);
         Assert.Equal(CandidateStatus.Approved, approved.Status);
@@ -271,8 +282,8 @@ public class CandidateServiceTests
         var repeated = await store.Service.RejectCandidate(candidate.Id, new() { Reason = "Different reason" }, Token);
         Assert.Equal(rejected.RejectedAt, repeated.RejectedAt);
         Assert.Equal(rejected.Notes, repeated.Notes);
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.ApproveCandidate(candidate.Id, Token));
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.CreateCandidateEstimate(Estimate(candidate.Id), Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotApproveClosedCandidate, () => store.Service.ApproveCandidate(candidate.Id, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotAddEstimateToClosedCandidate, () => store.Service.CreateCandidateEstimate(Estimate(candidate.Id), Token));
     }
 
     [Fact]
@@ -284,9 +295,9 @@ public class CandidateServiceTests
         entity!.Status = CandidateStatus.Purchased;
         await store.Context.SaveChangesAsync();
 
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.ApproveCandidate(candidate.Id, Token));
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.RejectCandidate(candidate.Id, new(), Token));
-        await Assert.ThrowsAsync<CandidateConflictException>(() => store.Service.CreateCandidateEstimate(Estimate(candidate.Id), Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotApproveClosedCandidate, () => store.Service.ApproveCandidate(candidate.Id, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotRejectPurchasedCandidate, () => store.Service.RejectCandidate(candidate.Id, new(), Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_CannotAddEstimateToClosedCandidate, () => store.Service.CreateCandidateEstimate(Estimate(candidate.Id), Token));
         Assert.Equal(CandidateStatus.Purchased, (await store.Service.GetCandidateDetails(candidate.Id, Token)).Status);
     }
 
@@ -294,11 +305,11 @@ public class CandidateServiceTests
     public async Task MissingCandidatesUseSameNotFoundPattern()
     {
         using var store = new CandidateTestStore();
-        await Assert.ThrowsAsync<CandidateNotFoundException>(() => store.Service.GetCandidateDetails(999, Token));
-        await Assert.ThrowsAsync<CandidateNotFoundException>(() => store.Service.GetEstimateHistory(999, Token));
-        await Assert.ThrowsAsync<CandidateNotFoundException>(() => store.Service.CreateCandidateEstimate(Estimate(999), Token));
-        await Assert.ThrowsAsync<CandidateNotFoundException>(() => store.Service.ApproveCandidate(999, Token));
-        await Assert.ThrowsAsync<CandidateNotFoundException>(() => store.Service.RejectCandidate(999, new(), Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_NotFound, () => store.Service.GetCandidateDetails(999, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_NotFound, () => store.Service.GetEstimateHistory(999, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_NotFound, () => store.Service.CreateCandidateEstimate(Estimate(999), Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_NotFound, () => store.Service.ApproveCandidate(999, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_NotFound, () => store.Service.RejectCandidate(999, new(), Token));
     }
 
     [Fact]
@@ -314,7 +325,7 @@ public class CandidateServiceTests
         Assert.Equal("Audi", Assert.Single(search.Items).Make);
         Assert.Equal(1, search.TotalCount);
         Assert.Equal(2, (await store.Service.GetCandidates(new() { GetAllData = true }, Token)).Items.Count);
-        await Assert.ThrowsAsync<ValidationException>(() => store.Service.GetCandidates(new() { Limit = 0 }, Token));
+        await AssertDomainError(CandidateErrorCode.Candidate_InvalidPagination, () => store.Service.GetCandidates(new() { Limit = 0 }, Token));
     }
 
     [Fact]
@@ -347,5 +358,10 @@ public class CandidateServiceTests
             store.UnitOfWork.ExecuteInTransaction<int>(_ => throw new PostgresException(
                 "Serialization failure", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure), Token));
         Assert.Contains("Retry", exception.Message);
+    }
+    private static async Task AssertDomainError(CandidateErrorCode expected, Func<Task> action)
+    {
+        var exception = await Assert.ThrowsAsync<DomainErrorException>(action);
+        Assert.Equal(expected, exception.ErrorMessage.ErrorCode);
     }
 }

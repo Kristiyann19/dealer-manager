@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+using DealerManager.Infrastructure.Service.DomainValidations;
 using System.Globalization;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
@@ -25,7 +25,7 @@ public class AuctionCalculatorTests
     [InlineData(AuctionFeeType.Percentage, 100, 0, "4500")]
     public void MaximumIsAffordableAndTheNextCentMissesTarget(AuctionFeeType type, int fee, int minimum, string expected)
     {
-        var calculator = new CandidateFinancialCalculator();
+        var calculator = DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator();
         var estimate = Estimate(12000, 8000, 800, 2000, type, fee, minimum, reserve: 200, personal: 10000);
         var result = calculator.CalculateAuction(estimate);
         Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), result.RecommendedMaxBid);
@@ -40,7 +40,7 @@ public class AuctionCalculatorTests
     [Fact]
     public void ReserveAndFeeAreIncludedExactlyOnceAndNoLimitDoesNotInventProfit()
     {
-        var result = new CandidateFinancialCalculator().CalculateAuction(Estimate(12000, 8000, 1000, 2000, AuctionFeeType.Percentage, 5, reserve: 500));
+        var result = DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator().CalculateAuction(Estimate(12000, 8000, 1000, 2000, AuctionFeeType.Percentage, 5, reserve: 500));
         Assert.Equal(400, result.CalculatedFee);
         Assert.Equal(9900, result.FinancialAnalysis.EstimatedTotalCost);
         Assert.Equal(2100, result.FinancialAnalysis.ExpectedProfit);
@@ -52,7 +52,7 @@ public class AuctionCalculatorTests
     [Fact]
     public void UnattainableTargetIsDifferentFromZeroMaximum()
     {
-        var calculator = new CandidateFinancialCalculator();
+        var calculator = DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator();
         var estimate = Estimate(1000, 200, 1000, 0, AuctionFeeType.Fixed, 0, personal: 100);
         Assert.Equal(0, calculator.CalculateAuction(estimate).RecommendedMaxBid);
         estimate.AuctionTerms!.FeeValue = 0.01m;
@@ -64,13 +64,13 @@ public class AuctionCalculatorTests
     [Fact]
     public void RoundsPercentageFeesUpAndRejectsOverflowAndDuplicateFeeRows()
     {
-        var calculator = new CandidateFinancialCalculator();
+        var calculator = DealerManager.Tests.Candidate.CandidateTestStore.CreateCalculator();
         var estimate = Estimate(1, 0.01m, 0, 0, AuctionFeeType.Percentage, 5);
         Assert.Equal(0.01m, calculator.CalculateAuction(estimate).CalculatedFee);
         estimate.ExpectedSellingPrice = decimal.MaxValue;
-        Assert.Throws<ValidationException>(() => calculator.CalculateAuction(estimate));
+        Assert.Throws<DomainErrorException>(() => calculator.CalculateAuction(estimate));
         estimate.ExpectedSellingPrice = 1;
         estimate.CandidateEstimateItems.Add(new() { Category = CostCategory.AuctionFee, EstimatedAmount = 1 });
-        Assert.Throws<ValidationException>(() => calculator.CalculateAuction(estimate));
+        Assert.Throws<DomainErrorException>(() => calculator.CalculateAuction(estimate));
     }
 }

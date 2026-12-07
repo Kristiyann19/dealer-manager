@@ -1,3 +1,6 @@
+using DealerManager.Domain.Enums.DomainValidations.CandidateErrorCodes;
+using System.Text.Json;
+using DealerManager.Application.IService.Validations.Candidate;
 using System.Net;
 using System.Net.Http.Json;
 using DealerManager.Application.Dtos.Candidate;
@@ -71,16 +74,16 @@ public class PurchaseCandidateTests
     }
 
     [Theory]
-    [InlineData("funds", "insufficientCapital")]
-    [InlineData("year", "year")]
-    [InlineData("currency", "currency")]
-    [InlineData("inactive", "inactive")]
-    [InlineData("review", "status")]
-    [InlineData("rejected", "status")]
-    [InlineData("snapshot", "snapshot")]
-    [InlineData("vehicle", "alreadyPurchased")]
-    [InlineData("estimate", "estimate")]
-    public async Task RefusesInvalidPurchasesWithoutSideEffects(string scenario, string code)
+    [InlineData("funds", "insufficientCapital", CandidateErrorCode.Candidate_InsufficientCapital)]
+    [InlineData("year", "year", CandidateErrorCode.Candidate_ValidYearRequiredForPurchase)]
+    [InlineData("currency", "currency", CandidateErrorCode.Candidate_CapitalAccountCurrencyMustBeEur)]
+    [InlineData("inactive", "inactive", CandidateErrorCode.Candidate_CapitalAccountInactive)]
+    [InlineData("review", "status", CandidateErrorCode.Candidate_CannotPurchaseUnlessApproved)]
+    [InlineData("rejected", "status", CandidateErrorCode.Candidate_CannotPurchaseUnlessApproved)]
+    [InlineData("snapshot", "snapshot", CandidateErrorCode.Candidate_DecisionSnapshotAlreadyExists)]
+    [InlineData("vehicle", "alreadyPurchased", CandidateErrorCode.Candidate_AlreadyPurchased)]
+    [InlineData("estimate", "estimate", CandidateErrorCode.Candidate_CannotPurchaseWithoutEstimate)]
+    public async Task RefusesInvalidPurchasesWithoutSideEffects(string scenario, string code, CandidateErrorCode errorCode)
     {
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); var ids = await Seed(client);
         using (var scope = factory.Services.CreateScope())
@@ -101,6 +104,8 @@ public class PurchaseCandidateTests
         var response = await client.PostAsJsonAsync($"/api/candidates/{ids.candidate}/purchase", new { capitalAccountId = ids.account, actualPurchasePrice = scenario == "funds" ? 25000 : 6300 });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains($"\"code\":\"{code}\"", await response.Content.ReadAsStringAsync());
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(errorCode.ToString(), problem.RootElement.GetProperty("errorCode").GetString());
         using var verification = factory.Services.CreateScope(); var context = verification.ServiceProvider.GetRequiredService<DealerManagerDbContext>();
         Assert.False(await context.Candidates.AnyAsync(c => c.Status == CandidateStatus.Purchased));
         Assert.Empty(await context.VehicleCostPlanItems.ToListAsync());
@@ -127,7 +132,8 @@ public class PurchaseCandidateTests
         using var scope = factory.Services.CreateScope(); var services = scope.ServiceProvider;
         var failing = new FailAfterPayment(services.GetRequiredService<IUnitOfWork>());
         var service = new PurchaseCandidateService(
-            services.GetRequiredService<ICapitalAccountService>(), failing, factory.Clock);
+            services.GetRequiredService<ICapitalAccountService>(), failing, factory.Clock,
+            services.GetRequiredService<IPurchaseCandidateValidationService>());
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.PurchaseCandidate(ids.candidate, new() { CapitalAccountId = ids.account, ActualPurchasePrice = 6300 }, default));
         var db = services.GetRequiredService<DealerManagerDbContext>();
         Assert.Equal(CandidateStatus.Approved, (await db.Candidates.SingleAsync()).Status);

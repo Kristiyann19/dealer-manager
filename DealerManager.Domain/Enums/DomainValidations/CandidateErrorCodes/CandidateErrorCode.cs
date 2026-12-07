@@ -45,6 +45,7 @@ namespace DealerManager.Domain.Enums.DomainValidations.CandidateErrorCodes
         Candidate_CapitalAccountNotFound,
         Candidate_CapitalAccountInactive,
         Candidate_CapitalAccountCurrencyMustBeEur,
-        Candidate_InsufficientCapital
+        Candidate_InsufficientCapital,
+        Candidate_CannotUpdateAuctionDetailsForDirectPurchase
     }
 }

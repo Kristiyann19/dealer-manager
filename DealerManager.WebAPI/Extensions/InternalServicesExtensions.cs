@@ -1,3 +1,7 @@
+using DealerManager.Application.IService.DomainValidations;
+using DealerManager.Application.IService.Validations.Candidate;
+using DealerManager.Infrastructure.Service.DomainValidations;
+using DealerManager.Infrastructure.Service.Validations.Candidate;
 using DealerManager.Application.IRepository;
 using DealerManager.Application.IService.Candidate;
 using DealerManager.Infrastructure.Repository;
@@ -17,6 +21,10 @@ namespace DealerManager.WebAPI.Extensions
 
         public static void ConfigureServices(this IServiceCollection services)
         {
+            services.AddScoped<IDomainValidatorService, DomainValidatorService>();
+            services.AddScoped<ICandidateValidationService, CandidateValidationService>();
+            services.AddScoped<ICandidateEstimateValidationService, CandidateEstimateValidationService>();
+            services.AddScoped<IPurchaseCandidateValidationService, PurchaseCandidateValidationService>();
             services.AddScoped<DealerManager.Application.IService.Identity.IAdminService, DealerManager.Infrastructure.Service.Identity.AdminService>();
             services.AddScoped<DealerManager.Application.IService.Dashboard.IDashboardService, DealerManager.Infrastructure.Service.Dashboard.DashboardService>();
             services.AddScoped<IPurchaseCandidateService, PurchaseCandidateService>();
@@ -32,7 +40,7 @@ namespace DealerManager.WebAPI.Extensions
                 return new DealerManager.Infrastructure.Storage.LocalFileStorage(root);
             });
             services.AddSingleton(TimeProvider.System);
-            services.AddSingleton<ICandidateFinancialCalculator,
+            services.AddScoped<ICandidateFinancialCalculator,
                 CandidateFinancialCalculator>();
             services.AddScoped<ICandidateService,
                 CandidateService>();
