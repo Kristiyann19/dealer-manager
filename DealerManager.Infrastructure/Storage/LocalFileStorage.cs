@@ -1,10 +1,16 @@
 using DealerManager.Application.IService.Storage;
-using DealerManager.Application.IService.Vehicle;
+using DealerManager.Application.IService.DomainValidations;
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 namespace DealerManager.Infrastructure.Storage;
 public sealed class LocalFileStorage : IFileStorage
 {
     private readonly string root;
-    public LocalFileStorage(string rootPath) => root = Path.GetFullPath(rootPath);
+    private readonly IDomainValidatorService domainValidatorService;
+    public LocalFileStorage(string rootPath, IDomainValidatorService domainValidatorService)
+    {
+        root = Path.GetFullPath(rootPath);
+        this.domainValidatorService = domainValidatorService;
+    }
     private string Resolve(string key)
     {
         // Keys are server-generated relative paths, never user filenames or URLs.
@@ -32,10 +38,10 @@ public sealed class LocalFileStorage : IFileStorage
             while ((count = await stream.ReadAsync(buffer, token)) > 0)
             {
                 size += count;
-                if (size > maxBytes) throw new VehicleFileException("tooLarge", "File exceeds the size limit.");
+                if (size > maxBytes) domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_FileTooLarge, errorText: "File exceeds the size limit.");
                 await file.WriteAsync(buffer.AsMemory(0, count), token);
             }
-            if (size == 0) throw new VehicleFileException("empty", "The file is empty.");
+            if (size == 0) domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_FileEmpty, errorText: "The file is empty.");
             return new(key, size);
         }
         catch { File.Delete(path); throw; }

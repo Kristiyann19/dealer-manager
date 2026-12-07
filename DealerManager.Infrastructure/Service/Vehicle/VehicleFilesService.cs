@@ -10,18 +10,26 @@ using DealerManager.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using System.ComponentModel.DataAnnotations;
+using DealerManager.Application.IService.DomainValidations;
+using DealerManager.Application.IService.Validations.Vehicle;
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 using VehicleEntity = DealerManager.Domain.Entities.Vehicle;
 namespace DealerManager.Infrastructure.Service.Vehicle;
 public sealed class VehicleFilesService(
     IUnitOfWork unitOfWork, IFileStorage storage, ICurrentUserContext user, TimeProvider clock,
-    IMapper mapping, ILogger<VehicleFilesService> logger) : IVehicleFilesService
+    IMapper mapping, ILogger<VehicleFilesService> logger,
+    IVehicleValidationService vehicleValidationService, IVehicleFileValidationService vehicleFileValidationService,
+    IDomainValidatorService domainValidation) : IVehicleFilesService
 {
     private readonly IMapper mapper = mapping;
-    private async Task<VehicleEntity> Vehicle(int id, CancellationToken token) => await unitOfWork.Vehicles.GetById(id, token) ?? throw new VehicleNotFoundException(id);
-    private static void Validate(object metadata) => Validator.ValidateObject(metadata, new ValidationContext(metadata), true);
+    private readonly IDomainValidatorService domainValidatorService = domainValidation;
+    private async Task<VehicleEntity> Vehicle(int id, CancellationToken token)
+    {
+        var vehicle = await unitOfWork.Vehicles.GetById(id, token);
+        vehicleValidationService.VehicleExistsValidation(vehicle);
+        return vehicle;
+    }
     private static string? Trim(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    private static VehicleFileException Missing() => new("notFound", "Vehicle file not found.", 404);
     private async Task Cleanup(string key)
     {
         try { await storage.DeleteAsync(key, CancellationToken.None); }
@@ -36,10 +44,11 @@ public sealed class VehicleFilesService(
     }
     public async Task<IReadOnlyList<VehiclePhotoDto>> UploadPhotos(int vehicleId, VehiclePhotoMetadata metadata, IReadOnlyList<VehicleFileUpload> files, CancellationToken token)
     {
-        var vehicle = await Vehicle(vehicleId, token); Validate(metadata);
-        if (files.Count is < 1 or > 10) throw new VehicleFileException("photoCount", "Select between 1 and 10 photos.");
+        var vehicle = await Vehicle(vehicleId, token); vehicleValidationService.ValidateProperties(metadata);
+        vehicleValidationService.ValidateProperties(files);
+        vehicleFileValidationService.PhotoUploadCountValidation(files.Count);
         var validated = new List<(string Name, string Extension, string Mime)>();
-        foreach (var file in files) validated.Add(await VehicleFileValidation.Validate(file, true, token));
+        foreach (var file in files) validated.Add(await vehicleFileValidationService.FileValidation(file, true, token));
         var keys = new List<string>();
         try
         {
@@ -51,7 +60,7 @@ public sealed class VehicleFilesService(
                 for (var i = 0; i < files.Count; i++)
                 {
                     var info = validated[i];
-                    var stored = await storage.SaveAsync(files[i].Stream, $"dealerships/{vehicle.DealershipId}/vehicles/{vehicleId}/photos", info.Extension, VehicleFileValidation.PhotoLimit, ct);
+                    var stored = await storage.SaveAsync(files[i].Stream, $"dealerships/{vehicle.DealershipId}/vehicles/{vehicleId}/photos", info.Extension, vehicleFileValidationService.PhotoSizeLimit, ct);
                     keys.Add(stored.StorageKey);
                     var photo = new VehiclePhoto { VehicleId = vehicleId, Type = metadata.Type!.Value,
                         Caption = Trim(metadata.Caption), OriginalFileName = info.Name, ContentType = info.Mime,
@@ -67,7 +76,7 @@ public sealed class VehicleFilesService(
         {
             foreach (var key in keys) await Cleanup(key);
             if (exception is DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehiclePhotos_VehicleId" } })
-                throw new VehicleFileException("conflict", "The primary photo changed concurrently. Reload before retrying.", 409);
+                domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_PrimaryPhotoChangedConcurrently, errorText: "The primary photo changed concurrently. Reload before retrying.");
             throw;
         }
     }
@@ -75,7 +84,8 @@ public sealed class VehicleFilesService(
     {
         await unitOfWork.ExecuteInTransaction(async ct => {
             await Vehicle(vehicleId, ct);
-            var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, ct, q => q.AsTracking()) ?? throw Missing();
+            var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, ct, q => q.AsTracking());
+            vehicleFileValidationService.PhotoExistsValidation(photo);
             if (photo.IsPrimary) return true;
             var old = await unitOfWork.VehiclePhotos.GetByProperties(p => p.VehicleId == vehicleId && p.IsPrimary, ct, q => q.AsTracking());
             // Flush the old flag before setting the new one: partial unique indexes are immediate.
@@ -87,7 +97,8 @@ public sealed class VehicleFilesService(
     {
         var key = await unitOfWork.ExecuteInTransaction(async ct => {
             await Vehicle(vehicleId, ct);
-            var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, ct, q => q.AsTracking()) ?? throw Missing();
+            var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, ct, q => q.AsTracking());
+            vehicleFileValidationService.PhotoExistsValidation(photo);
             photo.Vehicle = null!;
             unitOfWork.VehiclePhotos.Delete(photo); await unitOfWork.SaveChangesAsync(ct);
             if (photo.IsPrimary)
@@ -106,13 +117,15 @@ public sealed class VehicleFilesService(
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             logger.LogWarning(e, "Private vehicle file is missing: {StorageKey}", key);
-            throw new VehicleFileException("missingContent", "The stored file is unavailable.", 404);
+            domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_FileContentUnavailable, errorText: "The stored file is unavailable.");
+            throw;
         }
     }
     public async Task<VehicleFileContent> PhotoContent(int vehicleId, int photoId, CancellationToken token)
     {
         await Vehicle(vehicleId, token);
-        var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, token) ?? throw Missing();
+        var photo = await unitOfWork.VehiclePhotos.GetByProperties(p => p.Id == photoId && p.VehicleId == vehicleId, token);
+        vehicleFileValidationService.PhotoExistsValidation(photo);
         return await Content(photo.StorageKey, photo.OriginalFileName, photo.ContentType, token);
     }
     public async Task<IReadOnlyList<VehicleDocumentDto>> Documents(int vehicleId, CancellationToken token)
@@ -123,14 +136,14 @@ public sealed class VehicleFilesService(
     }
     public async Task<VehicleDocumentDto> UploadDocument(int vehicleId, VehicleDocumentMetadata metadata, VehicleFileUpload file, CancellationToken token)
     {
-        var vehicle = await Vehicle(vehicleId, token); Validate(metadata);
-        var info = await VehicleFileValidation.Validate(file, false, token);
+        var vehicle = await Vehicle(vehicleId, token); vehicleValidationService.ValidateProperties(metadata);
+        var info = await vehicleFileValidationService.FileValidation(file, false, token);
         string? key = null;
         try
         {
             return await unitOfWork.ExecuteInTransaction(async ct => {
                 await Vehicle(vehicleId, ct);
-                var stored = await storage.SaveAsync(file.Stream, $"dealerships/{vehicle.DealershipId}/vehicles/{vehicleId}/documents", info.Extension, VehicleFileValidation.DocumentLimit, ct);
+                var stored = await storage.SaveAsync(file.Stream, $"dealerships/{vehicle.DealershipId}/vehicles/{vehicleId}/documents", info.Extension, vehicleFileValidationService.DocumentSizeLimit, ct);
                 key = stored.StorageKey;
                 var document = new VehicleDocument { VehicleId = vehicleId, Type = metadata.Type!.Value, Title = metadata.Title.Trim(),
                     DocumentDate = metadata.DocumentDate?.ToUniversalTime(), Notes = Trim(metadata.Notes), OriginalFileName = info.Name,
@@ -144,8 +157,9 @@ public sealed class VehicleFilesService(
     {
         return await unitOfWork.ExecuteInTransaction(async ct => {
             await Vehicle(vehicleId, ct);
-            var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, ct, q => q.AsTracking()) ?? throw Missing();
-            Validate(metadata);
+            var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, ct, q => q.AsTracking());
+            vehicleFileValidationService.DocumentExistsValidation(document);
+            vehicleValidationService.ValidateProperties(metadata);
             document.Type = metadata.Type!.Value; document.Title = metadata.Title.Trim();
             document.DocumentDate = metadata.DocumentDate?.ToUniversalTime(); document.Notes = Trim(metadata.Notes);
             await unitOfWork.SaveChangesAsync(ct); return mapper.Map<VehicleDocumentDto>(document);
@@ -155,7 +169,8 @@ public sealed class VehicleFilesService(
     {
         var key = await unitOfWork.ExecuteInTransaction(async ct => {
             await Vehicle(vehicleId, ct);
-            var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, ct, q => q.AsTracking()) ?? throw Missing();
+            var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, ct, q => q.AsTracking());
+            vehicleFileValidationService.DocumentExistsValidation(document);
             document.Vehicle = null!;
             unitOfWork.VehicleDocuments.Delete(document); await unitOfWork.SaveChangesAsync(ct); return document.StorageKey;
         }, token);
@@ -164,7 +179,8 @@ public sealed class VehicleFilesService(
     public async Task<VehicleFileContent> DocumentContent(int vehicleId, int documentId, CancellationToken token)
     {
         await Vehicle(vehicleId, token);
-        var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, token) ?? throw Missing();
+        var document = await unitOfWork.VehicleDocuments.GetByProperties(d => d.Id == documentId && d.VehicleId == vehicleId, token);
+        vehicleFileValidationService.DocumentExistsValidation(document);
         return await Content(document.StorageKey, document.OriginalFileName, document.ContentType, token);
     }
 }

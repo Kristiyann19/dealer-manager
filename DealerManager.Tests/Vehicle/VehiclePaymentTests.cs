@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using DealerManager.Application.Dtos.Vehicle;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 using DealerManager.Infrastructure.Persistence;
 using DealerManager.Tests.Finance;
 using Microsoft.EntityFrameworkCore;
@@ -73,17 +74,17 @@ public partial class VehicleFinanceTests
     }
 
     [Theory]
-    [InlineData("balance", "insufficientCapital")]
-    [InlineData("missingPurchase", "purchaseAccountMissing")]
-    [InlineData("ambiguousAccount", "purchaseAccountMissing")]
-    [InlineData("cancelled", "cancelledPlan")]
-    [InlineData("zero", "invalidPlanAmount")]
-    [InlineData("wrongPlan", "planMismatch")]
-    [InlineData("changedAmount", "paymentChanged")]
-    [InlineData("changedAccount", "paymentChanged")]
-    [InlineData("sold", "sold")]
-    [InlineData("inactive", "inactive")]
-    public async Task RejectedConfirmationDoesNotWrite(string scenario, string code)
+    [InlineData("balance", "insufficientCapital", VehicleErrorCode.Vehicle_InsufficientCapital)]
+    [InlineData("missingPurchase", "purchaseAccountMissing", VehicleErrorCode.Vehicle_PurchaseAccountNotFound)]
+    [InlineData("ambiguousAccount", "purchaseAccountMissing", VehicleErrorCode.Vehicle_PurchaseAccountNotUnique)]
+    [InlineData("cancelled", "cancelledPlan", VehicleErrorCode.Vehicle_CannotPayCancelledCostPlanItem)]
+    [InlineData("zero", "invalidPlanAmount", VehicleErrorCode.Vehicle_CostPlanAmountMustBePositive)]
+    [InlineData("wrongPlan", "planMismatch", VehicleErrorCode.Vehicle_CostPlanItemNotFoundForVehicle)]
+    [InlineData("changedAmount", "paymentChanged", VehicleErrorCode.Vehicle_PaymentChangedSincePreview)]
+    [InlineData("changedAccount", "paymentChanged", VehicleErrorCode.Vehicle_PaymentChangedSincePreview)]
+    [InlineData("sold", "sold", VehicleErrorCode.Vehicle_CannotAddExpenseToSoldVehicle)]
+    [InlineData("inactive", "inactive", VehicleErrorCode.Vehicle_CapitalAccountInactive)]
+    public async Task RejectedConfirmationDoesNotWrite(string scenario, string code, VehicleErrorCode errorCode)
     {
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); var ids = await Seed(factory);
         var request = new ConfirmVehiclePaymentRequest { ExpectedAmount = 1000, ExpectedCapitalAccountId = ids.Account };
@@ -111,6 +112,9 @@ public partial class VehicleFinanceTests
         var response = await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/cost-plan/{ids.Transport}/confirm-payment", request);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains($"\"code\":\"{code}\"", await response.Content.ReadAsStringAsync());
+        var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(errorCode.ToString(), problem.GetProperty("errorCode").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("errorText").GetString()));
         Assert.Equal(transactionCount, await db.FinancialTransactions.CountAsync()); Assert.Equal(expenseCount, await db.VehicleExpenses.CountAsync());
         Assert.Equal(balance, await Balance(factory, ids.Account));
     }

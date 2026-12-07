@@ -1,3 +1,5 @@
+using DealerManager.Infrastructure.Service.DomainValidations;
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -88,7 +90,12 @@ public class VehicleFilesTests
     {
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<DealerManagerDbContext>(); var id = await Seed(db);
         using var form = Form(photo, fake ? "not a real file"u8.ToArray() : null, name, mime);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/vehicles/{id}/{(photo ? "photos" : "documents")}", form)).StatusCode);
+        var response = await client.PostAsync($"/api/vehicles/{id}/{(photo ? "photos" : "documents")}", form);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal((fake ? VehicleErrorCode.Vehicle_FileSignatureMismatch : VehicleErrorCode.Vehicle_UnsupportedFileType).ToString(),
+            problem.GetProperty("errorCode").GetString());
+        Assert.Equal(fake ? "invalidContent" : "unsupported", problem.GetProperty("code").GetString());
         Assert.Empty(factory.Storage.Files); Assert.Empty(await db.VehiclePhotos.ToListAsync()); Assert.Empty(await db.VehicleDocuments.ToListAsync());
     }
     [Theory] [InlineData(true)] [InlineData(false)]
@@ -97,7 +104,8 @@ public class VehicleFilesTests
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<DealerManagerDbContext>(); var id = await Seed(db);
         var service = scope.ServiceProvider.GetRequiredService<IVehicleFilesService>(); using var stream = new MemoryStream(photo ? Png : Pdf);
         var file = new VehicleFileUpload(stream, photo ? "test.png" : "test.pdf", photo ? "image/png" : "application/pdf", (photo ? 10 : 20) * 1024 * 1024 + 1);
-        await Assert.ThrowsAsync<VehicleFileException>(async () => { if (photo) await service.UploadPhotos(id, new() { Type = VehiclePhotoType.Other }, [file], default); else await service.UploadDocument(id, new() { Type = VehicleDocumentType.Other, Title = "Document" }, file, default); });
+        var error = await Assert.ThrowsAsync<DomainErrorException>(async () => { if (photo) await service.UploadPhotos(id, new() { Type = VehiclePhotoType.Other }, [file], default); else await service.UploadDocument(id, new() { Type = VehicleDocumentType.Other, Title = "Document" }, file, default); });
+        Assert.Equal(VehicleErrorCode.Vehicle_FileTooLarge, error.ErrorMessage.ErrorCode);
         Assert.Empty(factory.Storage.Files);
     }
     private class FailingUnitOfWork(IUnitOfWork inner, int failAt = 1) : UnitOfWorkDecorator(inner) {
@@ -172,7 +180,8 @@ public class VehicleFilesTests
         await Assert.ThrowsAsync<IOException>(() => storage.OpenReadAsync("../secret.pdf", default));
         await Assert.ThrowsAsync<IOException>(() => storage.DeleteAsync("C:/secret.pdf", default));
         using var stream = new MemoryStream(new byte[100]);
-        await Assert.ThrowsAsync<VehicleFileException>(() => storage.SaveAsync(stream, "dealerships/1/vehicles/1/photos", ".png", 50, default));
+        var error = await Assert.ThrowsAsync<DomainErrorException>(() => storage.SaveAsync(stream, "dealerships/1/vehicles/1/photos", ".png", 50, default));
+        Assert.Equal(VehicleErrorCode.Vehicle_FileTooLarge, error.ErrorMessage.ErrorCode);
         Assert.Empty(storage.Files);
     }
 }

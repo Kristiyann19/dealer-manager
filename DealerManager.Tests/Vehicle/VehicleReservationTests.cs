@@ -112,7 +112,11 @@ public class VehicleReservationTests
     {
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealerManagerDbContext>(); var ids = await Seed(db, factory.Clock.Now); var r = await Reserve(client, ids.Vehicle, ids.Account);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/sale", new { actualSalePrice = 499 })).StatusCode);
+        var response = await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/sale", new { actualSalePrice = 499 });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("Vehicle_SalePriceBelowDeposit", problem.GetProperty("errorCode").GetString());
+        Assert.Equal("saleBelowDeposit", problem.GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/reservations/{r.ReservationId}/cancel", new { })).StatusCode);
         Assert.Equal(20500, await Balance(db, ids.Account)); Assert.Empty(await db.VehicleSales.ToListAsync());
     }

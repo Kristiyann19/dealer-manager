@@ -1,3 +1,4 @@
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 using DealerManager.Infrastructure.Service.Finance;
 #nullable enable
 using DealerManager.Application.Dtos.Vehicle;
@@ -6,47 +7,36 @@ using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using System.ComponentModel.DataAnnotations;
 
 namespace DealerManager.Infrastructure.Service.Vehicle;
 public partial class VehicleService
 {
     public Task<VehicleSaleResultDto> SellVehicle(int vehicleId, SellVehicleRequest request, CancellationToken cancellationToken)
     {
-        Validate(request);
+        vehicleValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking())
-                ?? throw new VehicleNotFoundException(vehicleId);
-            if (vehicle.Status == VehicleStatus.Sold || await unitOfWork.VehicleSales.AnyEntity(s => s.VehicleId == vehicleId, token))
-                throw Conflict("alreadySold", "The vehicle has already been sold.");
-            if (vehicle.Status is not (VehicleStatus.Listed or VehicleStatus.Reserved))
-                throw Conflict("notListedForSale", "Only a Listed or Reserved vehicle can be sold.");
-            var listing = await unitOfWork.VehicleListings.GetByProperties(l => l.VehicleId == vehicleId && l.IsActive, token, q => q.AsTracking())
-                ?? throw Conflict("activeListingRequired", "An active listing is required for sale.");
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking());
+            vehicleValidationService.VehicleExistsValidation(vehicle);
+            await vehicleSaleValidationService.SaleValidation(vehicle, token);
+            var listing = await unitOfWork.VehicleListings.GetByProperties(l => l.VehicleId == vehicleId && l.IsActive, token, q => q.AsTracking());
+            vehicleValidationService.ActiveListingValidation(listing);
             var reservation = await unitOfWork.VehicleReservations.GetByProperties(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active,
                 token, q => q.AsTracking().Include(r => r.DepositTransaction));
-            if ((vehicle.Status == VehicleStatus.Reserved) != (reservation != null))
-                throw Conflict("reservationNotActive", "Vehicle status and active reservation do not match.");
-            if (reservation != null && request.ActualSalePrice < reservation.DepositAmount)
-                throw Conflict("saleBelowDeposit", "Sale price cannot be less than the active deposit.");
+            vehicleSaleValidationService.ReservationValidation(vehicle, reservation, request.ActualSalePrice);
             var finalPayment = request.ActualSalePrice - (reservation?.DepositAmount ?? 0m);
             var account = request.CapitalAccountId is { } accountId
-                ? await unitOfWork.CapitalAccounts.GetById(accountId, token) ?? throw new DealerManager.Application.IService.Finance.CapitalAccountNotFoundException(accountId)
+                ? await unitOfWork.CapitalAccounts.GetById(accountId, token)
                 : reservation != null
                     ? await unitOfWork.CapitalAccounts.GetById(reservation.DepositTransaction.CapitalAccountId, token)
-                        ?? throw new DealerManager.Application.IService.Finance.CapitalAccountNotFoundException(reservation.DepositTransaction.CapitalAccountId)
                     : await PurchaseAccount(vehicleId, token);
-            if (!account.IsActive) throw Conflict("inactive", "The capital account is inactive.");
-            if (!string.Equals(account.Currency.Trim(), "EUR", StringComparison.OrdinalIgnoreCase))
-                throw Conflict("currency", "Vehicle sales require an EUR account.");
+            vehicleFinanceValidationService.CapitalAccountValidation(account);
             var invested = await FinancialQueries.Investments(unitOfWork.Vehicles.GetQueryByProperties(v => v.Id == vehicleId),
                 unitOfWork.FinancialTransactions.GetQueryByProperties(_ => true)).Select(v => v.TotalInvested).SingleAsync(token);
             var realized = CalculateRealized(invested, request.ActualSalePrice);
             var now = clock.GetUtcNow();
             var soldAt = request.SoldAt?.ToUniversalTime() ?? now;
-            if (reservation != null && soldAt.UtcDateTime.Date < reservation.ReservedAt.UtcDateTime.Date)
-                throw new ValidationException("Sale cannot precede the reservation.");
+            vehicleSaleValidationService.SaleDateValidation(reservation, soldAt);
             FinancialTransaction? movement = null;
             if (finalPayment > 0)
             {
@@ -78,7 +68,7 @@ public partial class VehicleService
             try { await unitOfWork.SaveChangesAsync(token); }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehicleSales_VehicleId" })
-            { throw Conflict("alreadySold", "The vehicle has already been sold."); }
+            { domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_AlreadySold, errorText: "The vehicle has already been sold."); }
             return new VehicleSaleResultDto
             {
                 VehicleId = vehicleId, SaleId = sale.Id, ActualSalePrice = sale.SalePrice, SoldAt = soldAt,
@@ -88,7 +78,7 @@ public partial class VehicleService
             };
         }, cancellationToken);
     }
-    private static (decimal? Profit, decimal? ROI) CalculateRealized(decimal invested, decimal? salePrice)
+    private (decimal? Profit, decimal? ROI) CalculateRealized(decimal invested, decimal? salePrice)
     {
         if (salePrice is null) return (null, null);
         try
@@ -96,6 +86,10 @@ public partial class VehicleService
             var profit = salePrice.Value - invested;
             return (profit, invested == 0 ? 0 : profit / invested * 100m);
         }
-        catch (OverflowException) { throw new ValidationException("Financial amounts exceed the supported decimal range."); }
+        catch (OverflowException)
+        {
+            domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_FinancialAmountOverflow, errorText: "Financial amounts exceed the supported decimal range.");
+            throw;
+        }
     }
 }

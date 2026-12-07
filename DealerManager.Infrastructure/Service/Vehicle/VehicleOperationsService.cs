@@ -7,24 +7,19 @@ using DealerManager.Application.IService.Vehicle;
 using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
-using System.ComponentModel.DataAnnotations;
 
 namespace DealerManager.Infrastructure.Service.Vehicle;
 public partial class VehicleService
 {
     public Task<VehicleStatusHistoryDto> ChangeStatus(int vehicleId, ChangeVehicleStatusRequest request, CancellationToken cancellationToken)
     {
-        Validate(request);
+        vehicleValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking())
-                ?? throw new VehicleNotFoundException(vehicleId);
-            if (vehicle.Status >= VehicleStatus.Listed)
-                throw Conflict("statusLocked", "Listed, reserved and sold vehicles require dedicated business actions.");
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking());
+            vehicleValidationService.VehicleExistsValidation(vehicle);
+            vehicleValidationService.StatusChangeValidation(vehicle, request);
             var next = request.Status!.Value;
-            if (next > VehicleStatus.ReadyForSale)
-                throw Conflict("operationalStatusOnly", "Only operational statuses up to ReadyForSale can be set here.");
-            if (next == vehicle.Status) throw Conflict("sameStatus", "The vehicle already has this status.");
             var history = new VehicleStatusHistory
             {
                 VehicleId = vehicle.Id, FromStatus = vehicle.Status, ToStatus = next,
@@ -50,9 +45,7 @@ public partial class VehicleService
     {
         filter ??= new();
         filter.SetStockReferenceDate(clock.GetUtcNow());
-        Validate(filter);
-        if (filter.Offset < 0 || (!filter.GetAllData && (filter.Limit < 1 || filter.Limit > 500)))
-            throw new ValidationException("Offset must be non-negative and Limit must be between 1 and 500.");
+        vehicleValidationService.FilterValidation(filter);
         var (page, total) = await unitOfWork.Vehicles.GetAll(filter, cancellationToken, orderBy: q => q.OrderByDescending(v => v.Id));
         if (page.Count == 0) return new() { TotalCount = total };
         var ids = page.Select(v => v.Id).ToArray();

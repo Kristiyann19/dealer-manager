@@ -92,8 +92,12 @@ public partial class VehicleFinanceTests
     }
 
     [Theory]
-    [InlineData("listing")] [InlineData("missingAccount")] [InlineData("inactive")] [InlineData("currency")] [InlineData("purchaseMissing")]
-    public async Task SaleRejectsMissingListingAndInvalidAccounts(string problem)
+    [InlineData("listing", "Vehicle_ActiveListingRequired")]
+    [InlineData("missingAccount", "Vehicle_CapitalAccountNotFound")]
+    [InlineData("inactive", "Vehicle_CapitalAccountInactive")]
+    [InlineData("currency", "Vehicle_CapitalAccountCurrencyMustBeEur")]
+    [InlineData("purchaseMissing", "Vehicle_PurchaseAccountNotFound")]
+    public async Task SaleRejectsMissingListingAndInvalidAccounts(string problem, string errorCode)
     {
         using var factory = new FinanceApiFactory(); using var client = factory.CreateInitializedClient(); var ids = await SeedListed(factory, client);
         using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<DealerManagerDbContext>();
@@ -104,6 +108,8 @@ public partial class VehicleFinanceTests
         await db.SaveChangesAsync();
         var response = await client.PostAsJsonAsync($"/api/vehicles/{ids.Vehicle}/sale", new SellVehicleRequest { ActualSalePrice = 6800, CapitalAccountId = problem == "missingAccount" ? 999 : null });
         Assert.Equal(problem == "missingAccount" ? HttpStatusCode.NotFound : HttpStatusCode.Conflict, response.StatusCode); Assert.Empty(await db.VehicleSales.ToListAsync()); Assert.Equal(3, await db.FinancialTransactions.CountAsync());
+        var error = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(errorCode, error.GetProperty("errorCode").GetString());
     }
 
     [Theory]

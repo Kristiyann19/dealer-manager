@@ -1,3 +1,4 @@
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 using AutoMapper.QueryableExtensions;
 #nullable enable
 using DealerManager.Application.Dtos.Vehicle;
@@ -13,15 +14,12 @@ public partial class VehicleService
 {
     public Task<VehicleListingDto> ListVehicle(int vehicleId, ListVehicleRequest request, CancellationToken cancellationToken)
     {
-        Validate(request);
+        vehicleValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking())
-                ?? throw new VehicleNotFoundException(vehicleId);
-            if (await unitOfWork.VehicleListings.GetQueryByProperties(l => l.VehicleId == vehicleId && l.IsActive).AnyAsync(token))
-                throw Conflict("alreadyListed", "The vehicle already has an active listing.");
-            if (vehicle.Status != VehicleStatus.ReadyForSale)
-                throw Conflict("notReadyForListing", "Only a ReadyForSale vehicle can be listed.");
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, query => query.AsTracking());
+            vehicleValidationService.VehicleExistsValidation(vehicle);
+            await vehicleValidationService.ListingValidation(vehicle, token);
 
             var now = clock.GetUtcNow();
             var listing = new VehicleListing
@@ -43,7 +41,7 @@ public partial class VehicleService
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehicleListings_VehicleId" })
             {
-                throw Conflict("alreadyListed", "The vehicle already has an active listing.");
+                domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_AlreadyListed, errorText: "The vehicle already has an active listing.");
             }
             return (await LoadCurrentListing(vehicleId, token))!;
         }, cancellationToken);

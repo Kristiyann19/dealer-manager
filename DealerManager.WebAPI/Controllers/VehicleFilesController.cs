@@ -1,3 +1,4 @@
+using DealerManager.Application.IService.Validations.Vehicle;
 #nullable enable
 using DealerManager.Application.Dtos.Vehicle;
 using DealerManager.Application.IService.Vehicle;
@@ -5,14 +6,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 namespace DealerManager.Controllers;
 [ApiController, Authorize, Route("api/vehicles/{vehicleId:int}")]
-public sealed class VehicleFilesController(IVehicleFilesService service) : ControllerBase
+public sealed class VehicleFilesController(IVehicleFilesService service, IVehicleFileValidationService vehicleFileValidationService) : ControllerBase
 {
     [HttpGet("photos")]
     public Task<IReadOnlyList<VehiclePhotoDto>> Photos(int vehicleId, CancellationToken token) => service.Photos(vehicleId, token);
     [HttpPost("photos"), RequestSizeLimit(110 * 1024 * 1024), RequestFormLimits(MultipartBodyLengthLimit = 110 * 1024 * 1024)]
     public async Task<ActionResult<IReadOnlyList<VehiclePhotoDto>>> UploadPhotos(int vehicleId, [FromForm] PhotoUploadForm form, CancellationToken token)
     {
-        if (form.Files.Count is < 1 or > 10) throw new VehicleFileException("photoCount", "Select between 1 and 10 photos.");
+        vehicleFileValidationService.PhotoUploadCountValidation(form.Files.Count);
         var uploads = form.Files.Select(f => new VehicleFileUpload(f.OpenReadStream(), f.FileName, f.ContentType, f.Length)).ToList();
         try { return StatusCode(201, await service.UploadPhotos(vehicleId, form, uploads, token)); }
         finally { foreach (var upload in uploads) await upload.Stream.DisposeAsync(); }
@@ -28,7 +29,7 @@ public sealed class VehicleFilesController(IVehicleFilesService service) : Contr
     [HttpPost("documents"), RequestSizeLimit(21 * 1024 * 1024), RequestFormLimits(MultipartBodyLengthLimit = 21 * 1024 * 1024)]
     public async Task<ActionResult<VehicleDocumentDto>> UploadDocument(int vehicleId, [FromForm] DocumentUploadForm form, CancellationToken token)
     {
-        if (form.File == null) throw new VehicleFileException("empty", "A document file is required.");
+        vehicleFileValidationService.DocumentFileRequiredValidation(form.File);
         await using var stream = form.File.OpenReadStream();
         return StatusCode(201, await service.UploadDocument(vehicleId, form, new(stream, form.File.FileName, form.File.ContentType, form.File.Length), token));
     }

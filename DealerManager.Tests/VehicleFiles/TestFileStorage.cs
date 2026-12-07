@@ -1,10 +1,11 @@
+using DealerManager.Infrastructure.Service.DomainValidations;
 using DealerManager.Application.IService.Storage;
 using DealerManager.Infrastructure.Storage;
 namespace DealerManager.Tests.VehicleFiles;
 internal sealed class TestFileStorage : IFileStorage, IDisposable
 {
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "DealerManagerFileTests", Guid.NewGuid().ToString("N"));
-    private LocalFileStorage Inner => new(Root);
+    private LocalFileStorage Inner => new(Root, new DomainValidatorService());
     public bool FailDelete { get; set; }
     public int DeleteAttempts { get; private set; }
     public Task<StoredFileResult> SaveAsync(Stream stream, string directory, string extension, long maxBytes, CancellationToken token) => Inner.SaveAsync(stream, directory, extension, maxBytes, token);

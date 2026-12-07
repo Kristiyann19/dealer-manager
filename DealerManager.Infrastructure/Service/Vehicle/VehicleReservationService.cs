@@ -1,3 +1,4 @@
+using DealerManager.Domain.Enums.DomainValidations.VehicleErrorCodes;
 #nullable enable
 using AutoMapper.QueryableExtensions;
 using DealerManager.Application.Dtos.Vehicle;
@@ -7,34 +8,22 @@ using DealerManager.Domain.Entities;
 using DealerManager.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using System.ComponentModel.DataAnnotations;
 namespace DealerManager.Infrastructure.Service.Vehicle;
 public partial class VehicleService
 {
     public Task<VehicleReservationDto> ReserveVehicle(int vehicleId, ReserveVehicleRequest request, CancellationToken cancellationToken)
     {
-        Validate(request);
+        vehicleValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking())
-                ?? throw new VehicleNotFoundException(vehicleId);
-            if (vehicle.Status != VehicleStatus.Listed)
-                throw Conflict("notListedForReservation", "Only a listed vehicle can be reserved.");
-            var listing = await unitOfWork.VehicleListings.GetByProperties(l => l.VehicleId == vehicleId && l.IsActive, token)
-                ?? throw Conflict("activeListingRequired", "An active listing is required.");
-            if (await unitOfWork.VehicleReservations.AnyEntity(r => r.VehicleId == vehicleId && r.Status == VehicleReservationStatus.Active, token))
-                throw Conflict("activeReservationExists", "The vehicle already has an active reservation.");
-            if (request.DepositAmount > listing.ListingPrice)
-                throw Conflict("depositExceedsPrice", "The deposit cannot exceed the listing price.");
-            var account = await unitOfWork.CapitalAccounts.GetById(request.CapitalAccountId, token)
-                ?? throw new CapitalAccountNotFoundException(request.CapitalAccountId);
-            if (!account.IsActive) throw Conflict("inactive", "The capital account is inactive.");
-            if (!string.Equals(account.Currency.Trim(), "EUR", StringComparison.OrdinalIgnoreCase))
-                throw Conflict("currency", "Deposits require an EUR account.");
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking());
+            vehicleValidationService.VehicleExistsValidation(vehicle);
+            await vehicleReservationValidationService.ReserveValidation(vehicle, request, token);
+            var account = await unitOfWork.CapitalAccounts.GetById(request.CapitalAccountId, token);
+            vehicleFinanceValidationService.CapitalAccountValidation(account);
             var now = clock.GetUtcNow();
             var reservedAt = request.ReservedAt?.ToUniversalTime() ?? now;
-            if (request.ExpiresAt is { } expires && expires < reservedAt)
-                throw new ValidationException("Expiry must not precede the reservation.");
+            vehicleReservationValidationService.ReservationDatesValidation(reservedAt, request.ExpiresAt);
             var deposit = new FinancialTransaction {
                 CapitalAccountId = account.Id, VehicleId = vehicleId, Type = TransactionType.VehicleDeposit,
                 Direction = TransactionDirection.In, Amount = request.DepositAmount,
@@ -58,33 +47,29 @@ public partial class VehicleService
             try { await unitOfWork.SaveChangesAsync(token); }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_VehicleReservations_VehicleId" })
-            { throw Conflict("activeReservationExists", "The vehicle already has an active reservation."); }
+            { domainValidatorService.ThrowErrorMessage(VehicleErrorCode.Vehicle_ActiveReservationAlreadyExists, errorText: "The vehicle already has an active reservation."); }
             return await ReservationDto(reservation.Id, token);
         }, cancellationToken);
     }
 
     public Task<VehicleReservationDto> CancelReservation(int vehicleId, int reservationId, CancelReservationRequest request, CancellationToken cancellationToken)
     {
-        Validate(request);
+        vehicleValidationService.ValidateProperties(request);
         return unitOfWork.ExecuteInTransaction(async token =>
         {
-            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking())
-                ?? throw new VehicleNotFoundException(vehicleId);
+            var vehicle = await unitOfWork.Vehicles.GetById(vehicleId, token, q => q.AsTracking());
+            vehicleValidationService.VehicleExistsValidation(vehicle);
             var reservation = await unitOfWork.VehicleReservations.GetByProperties(r => r.Id == reservationId && r.VehicleId == vehicleId, token,
-                q => q.AsTracking().Include(r => r.DepositTransaction))
-                ?? throw new VehicleReservationNotFoundException(reservationId);
-            if (reservation.Status != VehicleReservationStatus.Active || vehicle.Status != VehicleStatus.Reserved)
-                throw Conflict("reservationNotActive", "Only an active reservation can be cancelled.");
-            if (!await unitOfWork.VehicleListings.AnyEntity(l => l.VehicleId == vehicleId && l.IsActive, token))
-                throw Conflict("activeListingRequired", "An active listing is required.");
+                q => q.AsTracking().Include(r => r.DepositTransaction));
+            vehicleReservationValidationService.ReservationExistsValidation(reservation);
+            await vehicleReservationValidationService.CancelValidation(vehicle, reservation, token);
             var now = clock.GetUtcNow();
             var cancelledAt = request.CancelledAt?.ToUniversalTime() ?? now;
-            if (cancelledAt < reservation.ReservedAt) throw new ValidationException("Cancellation cannot precede reservation.");
+            vehicleReservationValidationService.CancellationDateValidation(reservation, cancelledAt);
             if (request.RefundDeposit == true)
             {
                 var accountId = reservation.DepositTransaction.CapitalAccountId;
-                if (await finance.GetBalance(accountId, token) < reservation.DepositAmount)
-                    throw Conflict("insufficientCapital", "Insufficient capital to refund the deposit.");
+                vehicleReservationValidationService.RefundValidation(await finance.GetBalance(accountId, token), reservation.DepositAmount);
                 var refund = new FinancialTransaction {
                     CapitalAccountId = accountId, VehicleId = vehicleId, Type = TransactionType.DepositRefund,
                     Direction = TransactionDirection.Out, Amount = reservation.DepositAmount,
