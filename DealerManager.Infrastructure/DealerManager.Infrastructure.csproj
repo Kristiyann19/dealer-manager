@@ -9,6 +9,7 @@
   <ItemGroup>
     <Folder Include="AutoMapperProfiles/" />
     <Folder Include="Extensions/" />
+    <Folder Include="Service\Validations\" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AutoMapper" Version="14.0.0" />

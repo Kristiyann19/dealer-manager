@@ -22,9 +22,9 @@ export class SidebarComponent {
     { label: 'ui.dashboard', path: '/dashboard', icon: 'layout-dashboard' },
     { label: 'ui.candidates', path: '/candidates', icon: 'clipboard-list' },
     { label: 'nav.vehicles', path: '/vehicles', icon: 'car-front' },
-    { label: 'nav.sales', path: '/sales', icon: 'handshake' },
-    { label: 'nav.customers', path: '/customers', icon: 'users' },
+    // { label: 'nav.sales', path: '/sales', icon: 'handshake' },
+    // { label: 'nav.customers', path: '/customers', icon: 'users' },
     { label: 'nav.finances', path: '/finances', icon: 'wallet' },
-    { label: 'nav.reports', path: '/reports', icon: 'chart-no-axes-combined' },
+    // { label: 'nav.reports', path: '/reports', icon: 'chart-no-axes-combined' },
   ]);
 }

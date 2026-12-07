@@ -95,6 +95,7 @@ export const appConfig: ApplicationConfig = {
           cssLayer: { name: 'primeng', order: 'theme, base, primeng, components, utilities' },
         },
       },
+      license: 'eyJpZCI6IjBhYWJmYzQxLWU5ZDUtNDY3NS1iMmMzLTRmMjkxNTljNjMxYiIsInByb2R1Y3QiOiJwcmltZXVpIiwidGllciI6ImNvbW11bml0eSIsInR5cGUiOiJkZXYiLCJpYXQiOjE3OTY2NjkxODYsImV4cCI6MTgyODIwNTE4Nn0.riZPq4nwqs8vIZdC_7P6E_sju6YhrXBSZVUIlPfWrmPn2gehNjyFV58aHOXB9GEblzC1i9etGcOmSvwbSygnAQ'
     }),
     provideLucideIcons(
       LucideArrowLeft,

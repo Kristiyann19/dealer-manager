@@ -42,6 +42,7 @@ namespace DealerManager.Infrastructure.Service.Candidate
             var now = timeProvider.GetUtcNow();
 
             cancellationToken.ThrowIfCancellationRequested();
+
             var candidate = new CandidateEntity
             {
                 AcquisitionType = request.AcquisitionType,
@@ -60,7 +61,9 @@ namespace DealerManager.Infrastructure.Service.Candidate
             };
 
             await unitOfWork.Candidates.Create(candidate);
+
             await unitOfWork.SaveChangesAsync(cancellationToken);
+
             return ToDetails(candidate);
         }
 
