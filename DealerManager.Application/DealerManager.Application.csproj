@@ -7,10 +7,10 @@
     <ProjectReference Include="../DealerManager.Domain/DealerManager.Domain.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="Dtos/" />
-    <Folder Include="IService/" />
+    <Folder Include="IService\Validations\" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 </Project>

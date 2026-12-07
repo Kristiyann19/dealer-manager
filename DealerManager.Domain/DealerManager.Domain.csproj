@@ -6,6 +6,8 @@
   <ItemGroup>
     <Folder Include="Entities/" />
     <Folder Include="Common/" />
+    <Folder Include="Enums\DomainValidations\CandidateErrorCodes\" />
+    <Folder Include="Enums\DomainValidations\VehicleErrorCodes\" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\DealerManager.Common\DealerManager.Common.csproj" />
